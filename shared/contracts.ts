@@ -1,0 +1,72 @@
+export const roles = ['admin', 'operator', 'viewer'] as const;
+export const priorities = ['P1', 'P2', 'P3', 'P4'] as const;
+export const incidentStatuses = ['Open', 'Investigating', 'Resolved'] as const;
+export const strategies = ['hybrid', 'semantic', 'keyword'] as const;
+
+export type Role = typeof roles[number];
+export type Priority = typeof priorities[number];
+export type IncidentStatus = typeof incidentStatuses[number];
+export type Strategy = typeof strategies[number];
+export type Visibility = 'workspace' | 'admin';
+
+export interface Account {
+  _id: string;
+  email: string;
+  role: Role;
+  disabled?: boolean;
+}
+
+export interface DocumentRecord {
+  _id: string;
+  title: string;
+  parts: number;
+  embeddingModel: string;
+  visibility?: Visibility;
+  createdAt: string;
+}
+
+export interface Incident {
+  _id: string;
+  title: string;
+  description: string;
+  priority: Priority;
+  status: IncidentStatus;
+  resolution?: string;
+  createdAt: string;
+}
+
+export interface Evidence {
+  id: number;
+  recordId: string;
+  kind: 'document' | 'incident';
+  title: string;
+  part: number;
+  text: string;
+  score: number;
+  semantic: number | null;
+  keyword: number;
+}
+
+export interface Turn {
+  question: string;
+  answer: string;
+  sources: Evidence[];
+  state: 'answered' | 'insufficient';
+}
+
+export interface Conversation {
+  _id: string;
+  title: string;
+  updatedAt: string;
+  turns?: Turn[];
+}
+
+export interface Health {
+  database: boolean;
+  ollama: boolean;
+  chatReady: boolean;
+  embeddingReady: boolean;
+  busy: boolean;
+  model: string;
+  embedding: string;
+}
