@@ -1,0 +1,60 @@
+import type { Evidence, Turn } from '../../shared/contracts';
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+async function responseError(response: Response) {
+  const body = await response.json().catch(() => ({}));
+  return new ApiError(response.status, body.error || `Request failed (${response.status}).`);
+}
+
+export async function api<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch('/api' + path, options);
+  if (!response.ok) throw await responseError(response);
+  if (response.status === 204) return undefined as T;
+  return response.json();
+}
+
+export const json = (body: object, method = 'POST'): RequestInit => ({
+  method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+});
+
+type ChatEvent =
+  | { type: 'sources'; sources: Evidence[] }
+  | { type: 'token'; text: string }
+  | { type: 'done'; conversationId: string; answer: string; state: Turn['state'] }
+  | { type: 'error'; error: string };
+
+export async function streamChat(
+  input: { question: string; conversationId?: string; incidentId?: string },
+  signal: AbortSignal, onEvent: (event: ChatEvent) => void,
+) {
+  const response = await fetch('/api/chat', { ...json(input), signal });
+  if (!response.ok) throw await responseError(response);
+  if (!response.body) throw new Error('The response stream is unavailable.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      if (done) throw new Error('The connection closed before the answer finished.');
+      buffer += decoder.decode(value, { stream: true });
+      let boundary;
+      while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        if (!frame.startsWith('data: ')) continue;
+        const event: ChatEvent = JSON.parse(frame.slice(6));
+        if (event.type === 'error') throw new Error(event.error);
+        onEvent(event);
+        if (event.type === 'done') return;
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
