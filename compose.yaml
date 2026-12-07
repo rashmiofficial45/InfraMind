@@ -1,0 +1,66 @@
+services:
+  app:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:3001:3001"
+    environment:
+      MONGODB_URI: "mongodb://inframind_app:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}@mongo:27017/inframind?authSource=inframind"
+      OLLAMA_URL: "http://ollama:11434"
+      CHAT_MODEL: "${CHAT_MODEL:-qwen3.5:4b-q4_K_M}"
+      EMBED_MODEL: "${EMBED_MODEL:-qwen3-embedding:0.6b}"
+      KEEP_ALIVE: "${KEEP_ALIVE:-1m}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
+      INFRAMIND_ADMIN_EMAIL: "${INFRAMIND_ADMIN_EMAIL:-}"
+      INFRAMIND_ADMIN_PASSWORD: "${INFRAMIND_ADMIN_PASSWORD:-}"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+    restart: unless-stopped
+    networks: [app_net, storage_net]
+
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--wiredTigerCacheSizeGB", "1"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: inframind_root
+      MONGO_INITDB_ROOT_PASSWORD: "${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}"
+      MONGO_INITDB_DATABASE: inframind
+      MONGO_APP_PASSWORD: "${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}"
+    volumes:
+      - mongo-data:/data/db
+      - ./deploy/init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet 'mongodb://mongo:27017/inframind' --username inframind_app --password \"$$MONGO_APP_PASSWORD\" --eval 'quit(db.runCommand({ping:1}).ok ? 0 : 1)'"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+    restart: unless-stopped
+    networks: [storage_net]
+
+  ollama:
+    image: ollama/ollama:0.40.21
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+    networks: [app_net]
+
+networks:
+  app_net:
+  storage_net:
+    internal: true
+
+volumes:
+  mongo-data:
+  ollama-models:
