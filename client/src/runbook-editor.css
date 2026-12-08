@@ -1,0 +1,115 @@
+.runbook-editor {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+
+.runbook-editor-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.runbook-editor-modes,
+.runbook-editor-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.runbook-editor-modes {
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.runbook-editor-frame {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--raised);
+}
+
+.runbook-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 5px;
+  border-radius: 8px 8px 0 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.runbook-editor-tools:not(:last-child) {
+  padding-inline-end: 6px;
+  border-inline-end: 1px solid var(--line);
+}
+
+.runbook-editor-modes button,
+.runbook-editor-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  font-size: .75rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.runbook-editor-modes button:enabled:hover,
+.runbook-editor-tools button:enabled:hover {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.runbook-editor-modes button[aria-pressed="true"],
+.runbook-editor-modes button[aria-pressed="true"]:hover {
+  color: var(--tint-text);
+  background: var(--tint);
+}
+
+.runbook-editor button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.runbook-editor button > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.runbook-editor textarea {
+  display: block;
+  width: 100%;
+  min-height: 180px;
+  padding: 14px;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  font-size: .875rem;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.runbook-editor textarea:focus-visible {
+  outline-offset: -2px;
+}
+
+.runbook-editor-preview {
+  min-width: 0;
+  min-height: 180px;
+  padding: 14px;
+}

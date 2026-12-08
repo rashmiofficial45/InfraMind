@@ -1,14 +1,15 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ArrowRight, ArrowUpRight, BookOpen, Boxes, ChartNoAxesCombined, CircleAlert, Cylinder, Database,
-  FileText, Fingerprint, Layers3, LifeBuoy, LockKeyhole, Plus, Radar, Sparkles, Trash2, Upload,
+  FileText, Fingerprint, Layers3, LifeBuoy, LockKeyhole, Plus, Radar, RefreshCw, Sparkles, Trash2, Upload,
 } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import * as m from 'motion/react-m';
 import { incidentStatuses, priorities } from '../../shared/contracts';
 import type { Account, DocumentRecord, Health, Incident, IncidentStatus, Priority } from '../../shared/contracts';
 import { api, json } from './api';
+import { RunbookEditor } from './runbook-editor';
 import { Empty, ModelPill, Notice, Panel, describeError, prettyDate } from './ui';
 import { Button } from './ui/button';
 import { useData } from './use-data';
@@ -81,9 +82,20 @@ export function Knowledge({ account }: { account: Account }) {
   const [working, setWorking] = useState('');
   const [filter, setFilter] = useState('');
   const [file, setFile] = useState<File | undefined>();
+  const [pasted, setPasted] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const editor = account.role !== 'viewer';
   const documents = (list.data ?? []).filter(doc => doc.title.toLowerCase().includes(filter.trim().toLowerCase()));
+  const indexing = working.startsWith('reindex:') || Boolean(list.data?.some(doc => doc.indexState === 'reindexing'));
+  const refreshDocuments = list.refresh;
+
+  useEffect(() => {
+    if (!indexing) return;
+    refreshDocuments();
+    const interval = window.setInterval(refreshDocuments, 1500);
+    return () => window.clearInterval(interval);
+  }, [indexing, refreshDocuments]);
 
   async function run(label: string, job: () => Promise<string>) {
     if (working) return;
@@ -98,25 +110,31 @@ export function Knowledge({ account }: { account: Account }) {
     const payload = new FormData(event.currentTarget);
     if (!file) payload.delete('file');
     void run('upload', async () => {
-      await api('/documents', { method: 'POST', body: payload });
+      const result = await api<{ alreadyIndexed?: boolean }>('/documents', { method: 'POST', body: payload });
       form.current?.reset();
       setFile(undefined);
-      return 'Document indexed.';
+      setPasted('');
+      return result?.alreadyIndexed ? 'An identical document is already indexed for this visibility.' : 'Document indexed.';
     });
   }
 
   return <>
     <Notice error text={error || list.error} /><Notice text={notice} />
-    <div className={editor ? 'workspace-grid' : ''}>
-      {editor && <Panel title="Add a document" description="Upload a text-based PDF, Markdown, or TXT file, or paste a runbook.">
+    <div className={editor ? 'workspace-grid knowledge-grid' : ''}>
+      {editor && <Panel title="Add a document" description="Write a runbook or upload a PDF, Markdown, or TXT file.">
         <form className="form-stack" onSubmit={upload} ref={form}>
           <label>Document title<input name="title" maxLength={160} placeholder="Linux troubleshooting guide" /></label>
           <label className="file-drop"><Upload size={21} /><span>{file ? file.name : 'Choose a file'}</span><small>PDF, MD or TXT · up to 5 MB</small>
-            <input name="file" type="file" accept=".pdf,.txt,.md" aria-label="Choose a document file" onChange={event => setFile(event.target.files?.[0])} />
+            <input ref={fileInput} name="file" type="file" accept=".pdf,.txt,.md" aria-label="Choose a document file" onChange={event => setFile(event.target.files?.[0])} />
           </label>
-          <label>Or paste text<textarea name="text" rows={6} maxLength={500000} placeholder="Paste a public or synthetic runbook…" /></label>
+          {file && <Button variant="outline" size="sm" onClick={() => {
+            if (fileInput.current) fileInput.current.value = '';
+            setFile(undefined);
+          }}>Remove file</Button>}
+          <RunbookEditor value={pasted} onChange={setPasted} disabled={working === 'upload'} />
           {account.role === 'admin' && <label>Visibility<select name="visibility"><option value="workspace">Workspace</option><option value="admin">Administrator only</option></select></label>}
-          <Button type="submit" disabled={Boolean(working)}><Upload /> {working === 'upload' ? 'Indexing…' : 'Index document'}</Button>
+          {file && pasted.trim() && <Notice error text="Remove the file or clear the pasted text before indexing." />}
+          <Button type="submit" disabled={Boolean(working) || Boolean(file) === Boolean(pasted.trim())}><Upload /> {working === 'upload' ? 'Indexing…' : 'Index document'}</Button>
         </form>
         <div className="panel-footer"><Button variant="outline" disabled={Boolean(working)} onClick={() => void run('samples', async () => {
           const { indexed } = await api<{ indexed: number }>('/documents/samples', json({}));
@@ -132,10 +150,25 @@ export function Knowledge({ account }: { account: Account }) {
         <ul className="record-list">{documents.map(doc =>
           <li key={doc._id}><span className="stat-icon"><FileText size={18} /></span>
             <div><strong>{doc.title}</strong><small>{doc.parts} {doc.parts === 1 ? 'chunk' : 'chunks'} · {doc.embeddingModel}</small>
-              {doc.visibility === 'admin' && <span className="badge"><LockKeyhole size={12} /> Admin only</span>}</div>
-            {editor && <Button variant="ghost" size="icon" aria-label={`Delete ${doc.title}`} disabled={Boolean(working)}
+              {doc.visibility === 'admin' && <span className="badge"><LockKeyhole size={12} /> Admin only</span>}
+              {doc.pages != null && <small>{doc.pages} {doc.pages === 1 ? 'PDF page' : 'PDF pages'}{Boolean(doc.ocrPages) && ` · ${doc.ocrPages} OCR`}</small>}
+              {doc.unindexedPages?.length ? <small>{doc.unindexedPages.length} {doc.unindexedPages.length === 1 ? 'page had' : 'pages had'} no usable text</small> : null}
+              {doc.indexState === 'unavailable' && <small>Original file unavailable. Upload it again to update the index.</small>}
+              {doc.indexState === 'outdated' && <small>Index update available.</small>}
+              {doc.indexState === 'failed' && <small>Last re-index did not finish. The previous index remains available.</small>}
+              {doc.indexState === 'reindexing' && <small>
+                {doc.indexProgress?.total ? `${doc.indexProgress.completed} of ${doc.indexProgress.total} chunks indexed` : 'Preparing the updated index…'}
+                <progress className="document-index-progress" aria-label={`Re-indexing ${doc.title}`} value={doc.indexProgress?.total ? doc.indexProgress.completed : undefined} max={doc.indexProgress?.total || undefined} />
+              </small>}
+            </div>
+            {editor && (doc.indexState === 'outdated' || doc.indexState === 'failed') && <Button variant="outline" size="sm"
+              aria-label={`Re-index ${doc.title}`} disabled={Boolean(working)} onClick={() => void run('reindex:' + doc._id, async () => {
+                await api('/documents/' + doc._id + '/reindex', json({}));
+                return 'Document index updated.';
+              })}><RefreshCw /> {working === 'reindex:' + doc._id ? 'Re-indexing…' : doc.indexState === 'failed' ? 'Retry' : 'Re-index'}</Button>}
+            {editor && <Button variant="ghost" size="icon" aria-label={`Delete ${doc.title}`} disabled={Boolean(working) || doc.indexState === 'reindexing'}
               onClick={() => {
-                if (window.confirm(`Delete “${doc.title}” and its embeddings?`)) void run('delete', async () => {
+                if (window.confirm(`Delete “${doc.title}”, its stored original, and its embeddings?`)) void run('delete', async () => {
                   await api('/documents/' + doc._id, { method: 'DELETE' });
                   return 'Document deleted.';
                 });

@@ -87,8 +87,8 @@ function SignIn({ done, initialError }: { done: (account: Account) => void; init
   </main></div>;
 }
 
-function Workspace({ account, signOut, preferences }:
-  { account: Account; signOut: () => void; preferences: ReturnType<typeof useTheme> }) {
+function Workspace({ account, updateAccount, signOut, preferences }:
+  { account: Account; updateAccount: (account: Account) => void; signOut: () => void; preferences: ReturnType<typeof useTheme> }) {
   const [page, setPage] = useState(readPage);
   const [health, setHealth] = useState<Health | null>(null);
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -119,7 +119,13 @@ function Workspace({ account, signOut, preferences }:
 
   useEffect(() => {
     const controller = new AbortController();
-    const check = () => api<Health>('/health', { signal: controller.signal }).then(setHealth).catch(error => {
+    const check = () => Promise.all([
+      api<Health>('/health', { signal: controller.signal }),
+      api<Account>('/auth/session', { signal: controller.signal }),
+    ]).then(([runtime, currentAccount]) => {
+      setHealth(runtime);
+      updateAccount(currentAccount);
+    }).catch(error => {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.status === 401) signOut();
       else setHealth(null);
@@ -127,7 +133,7 @@ function Workspace({ account, signOut, preferences }:
     void check();
     const timer = setInterval(check, 10_000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [signOut]);
+  }, [signOut, updateAccount]);
 
   async function logout() {
     try { await api('/auth/logout', json({})); signOut(); }
@@ -170,7 +176,7 @@ function Workspace({ account, signOut, preferences }:
         <Notice error text={error} />
         {selected === 'overview' && <Overview health={health} />}
         <div hidden={selected !== 'copilot'}><Copilot health={health} handoff={handoff} active={selected === 'copilot'} /></div>
-        {selected === 'knowledge' && <Knowledge account={account} />}
+        <div hidden={selected !== 'knowledge'}><Knowledge account={account} /></div>
         {selected === 'incidents' && <Incidents account={account} handoff={openIncident} />}
         {selected === 'playground' && <Playground />}
         {selected === 'observability' && <Observability health={health} />}
@@ -195,7 +201,7 @@ function App() {
   const signOut = useRef(() => { setAccount(null); setError(''); });
   return <MotionConfig reducedMotion="user"><LazyMotion strict features={domAnimation}>
     {account === undefined ? <main className="loading" aria-busy="true"><Brand /><span>Opening the workspace…</span></main>
-      : account ? <Workspace account={account} signOut={signOut.current} preferences={preferences} />
+      : account ? <Workspace account={account} updateAccount={setAccount} signOut={signOut.current} preferences={preferences} />
         : <SignIn done={setAccount} initialError={error} />}
   </LazyMotion></MotionConfig>;
 }
