@@ -19,7 +19,7 @@ import { conversationRoutes, workflowRoutes } from './workflows.js';
 export function createApp(config: Config) {
   const app = express();
   const ai = new Ollama(config);
-  const retrieval = new Retrieval(ai, config.embed);
+  const retrieval = new Retrieval(ai, config.embed, config.topK);
   const dist = resolve('dist');
 
   app.disable('x-powered-by');

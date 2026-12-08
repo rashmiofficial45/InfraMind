@@ -1,14 +1,18 @@
-import { extname } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
+import type { Response } from 'express';
 import multer from 'multer';
-import { getDocumentProxy, extractText } from 'unpdf';
 import { z } from 'zod';
-import type { Role, Visibility } from '../shared/contracts.js';
-import { account, allow, throttle } from './auth.js';
+import type { DocumentRecord, Role, Visibility } from '../shared/contracts.js';
+import { account, allow, authenticate, throttle } from './auth.js';
 import { HttpError, objectId, parse } from './config.js';
+import { currentIndexVersion, fileSource, prepareIndex, sourceDigest, textSource } from './document-index.js';
+import type { DocumentSource, IndexPlan } from './document-index.js';
 import { Chunk, Document } from './models.js';
+import { recordOperation } from './observability.js';
 import type { Ollama } from './ollama.js';
-import { chunkText } from './rag.js';
+import { pdfOcrEnabled } from './pdf-ocr.js';
+import { logEvent } from './request-context.js';
 import { runbooks } from './samples.js';
 
 export function visibleDocuments(role: Role) {
@@ -25,112 +29,292 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 3, fieldSize: 2_000_000, parts: 5 },
 });
 
-async function extractFile(file: Express.Multer.File) {
-  switch (extname(file.originalname).toLowerCase()) {
-    case '.txt':
-    case '.md': {
-      try { return new TextDecoder('utf-8', { fatal: true }).decode(file.buffer); }
-      catch { throw new HttpError(400, 'Text uploads must use UTF-8 encoding.'); }
+const recordFields = 'title parts createdAt embeddingModel visibility sourceKind sampleKey indexVersion reindex reindexFailed pages ocrPages ocrEnabled unindexedPages';
+type StoredDocument = InstanceType<typeof Document>;
+interface IndexTiming {
+  stage: 'queue' | 'parsing' | 'embedding' | 'persistence' | 'completed';
+  queueMs?: number;
+  parsingMs?: number;
+  embeddingMs?: number;
+  chunkCount?: number;
+  unchanged?: boolean;
+}
+
+function bundledSource(sampleKey?: string | null) {
+  return runbooks.find(sample => sample.key === sampleKey);
+}
+
+function shouldReindex(doc: Pick<StoredDocument, 'indexVersion' | 'embeddingModel' | 'ocrEnabled' | 'unindexedPages'>, embeddingModel: string) {
+  return doc.indexVersion !== currentIndexVersion || doc.embeddingModel !== embeddingModel ||
+    (Boolean(doc.unindexedPages?.length) && !doc.ocrEnabled && pdfOcrEnabled());
+}
+
+function documentRecord(doc: Pick<StoredDocument,
+  '_id' | 'title' | 'parts' | 'createdAt' | 'embeddingModel' | 'visibility' | 'sourceKind' | 'sampleKey' |
+  'indexVersion' | 'reindex' | 'reindexFailed' | 'pages' | 'ocrPages' | 'ocrEnabled' | 'unindexedPages'>,
+  embeddingModel: string,
+): DocumentRecord {
+  const sourceAvailable = Boolean(doc.sourceKind || bundledSource(doc.sampleKey));
+  return {
+    _id: doc._id.toString(),
+    title: doc.title,
+    parts: doc.parts,
+    createdAt: doc.createdAt.toISOString(),
+    embeddingModel: doc.embeddingModel,
+    visibility: doc.visibility ?? undefined,
+    indexVersion: doc.indexVersion ?? 0,
+    indexState: doc.reindex ? 'reindexing' : doc.reindexFailed ? 'failed' :
+      shouldReindex(doc, embeddingModel) ? (sourceAvailable ? 'outdated' : 'unavailable') : 'current',
+    ...(doc.reindex ? { indexProgress: { completed: doc.reindex.completed, total: doc.reindex.total } } : {}),
+    ...(doc.pages != null ? { pages: doc.pages, ocrPages: doc.ocrPages ?? 0, unindexedPages: doc.unindexedPages ?? [] } : {}),
+  };
+}
+
+async function useRequestSignal<T>(response: Response, work: (signal: AbortSignal) => Promise<T>) {
+  const cancellation = new AbortController();
+  const close = () => {
+    if (!response.writableEnded) cancellation.abort(new HttpError(499, 'The client disconnected.'));
+  };
+  response.on('close', close);
+  if (response.destroyed) close();
+  try { return await work(cancellation.signal); }
+  finally { response.off('close', close); }
+}
+
+async function measureIndex<T>(response: Response, kind: 'ingestion' | 'reindex',
+  work: (signal: AbortSignal, timing: IndexTiming) => Promise<T>,
+) {
+  const started = performance.now();
+  const timing: IndexTiming = { stage: 'queue' };
+  return useRequestSignal(response, async signal => {
+    try {
+      const result = await work(signal, timing);
+      await recordOperation(kind, timing.unchanged ? 'unchanged' : 'indexed', started, { ...timing, stage: 'completed' });
+      return result;
+    } catch (error) {
+      const errorCode = error instanceof HttpError ? error.code ?? `HTTP_${error.status}` : 'INTERNAL_ERROR';
+      await recordOperation(kind, signal.aborted ? 'cancelled' : 'failed', started, { ...timing, errorCode });
+      throw error;
     }
-    case '.pdf': {
-      try {
-        const pdf = await getDocumentProxy(new Uint8Array(file.buffer), { useWasm: false });
-        try {
-          if (pdf.numPages > 100) throw new HttpError(413, 'PDFs may contain up to 100 pages.');
-          return (await extractText(pdf, { mergePages: true })).text;
-        } finally { await pdf.loadingTask.destroy(); }
-      } catch (error) {
-        if (error instanceof HttpError) throw error;
-        throw new HttpError(400, 'Could not read the PDF. Upload a text-based, unencrypted PDF.');
-      }
-    }
-    default: throw new HttpError(400, 'Upload a PDF, Markdown, or TXT file.');
-  }
+  });
+}
+
+async function parseSource(source: DocumentSource, signal: AbortSignal, timing: IndexTiming) {
+  timing.stage = 'parsing';
+  const started = performance.now();
+  try {
+    const plan = await prepareIndex(source, signal);
+    timing.chunkCount = (timing.chunkCount ?? 0) + plan.chunks.length;
+    return plan;
+  } finally { timing.parsingMs = (timing.parsingMs ?? 0) + performance.now() - started; }
 }
 
 export async function reconcileDocuments() {
-  for await (const doc of Document.find({ status: { $in: ['indexing', 'deleting'] } }).select('_id').cursor()) {
+  // The single web process owns in-flight jobs. On restart, a ready document retains its active revision.
+  for await (const doc of Document.find({ status: { $in: ['indexing', 'deleting'] } }).select('_id status').cursor()) {
     await Chunk.deleteMany({ documentId: doc._id });
-    await Document.deleteOne({ _id: doc._id });
+    await Document.deleteOne({ _id: doc._id, status: doc.status });
+  }
+  for await (const doc of Document.find({ status: 'ready', 'reindex.revision': { $exists: true } }).select('_id activeRevision reindex').cursor()) {
+    const revision = doc.reindex?.revision;
+    if (!revision || revision === doc.activeRevision) continue;
+    await Chunk.deleteMany({ documentId: doc._id, revision });
+    await Document.updateOne({ _id: doc._id, 'reindex.revision': revision }, {
+      $unset: { reindex: 1 }, $set: { reindexFailed: true },
+    });
   }
 }
 
 export function knowledgeRoutes(ai: Ollama, embeddingModel: string) {
   const router = Router();
 
-  async function ingest(title: string, text: string, visibility: Visibility, sampleKey?: string) {
-    if (text.length > 500_000) throw new HttpError(413, 'Extracted text exceeds 500,000 characters.');
-    const parts = chunkText(text);
-    if (!parts.length) throw new HttpError(400, 'No extractable text found.');
-    if (parts.length > 200) throw new HttpError(413, 'Document exceeds the 200-chunk limit.');
+  async function writeChunks(doc: Pick<StoredDocument, '_id' | 'title'>, revision: string, plan: IndexPlan,
+    signal: AbortSignal, timing: IndexTiming, advance?: (completed: number) => Promise<void>) {
+    let dimensions: number | undefined;
+    for (let offset = 0; offset < plan.chunks.length; offset += 8) {
+      const batch = plan.chunks.slice(offset, offset + 8);
+      timing.stage = 'embedding';
+      const started = performance.now();
+      const vectors = await ai.embed(batch.map(chunk => chunk.text), signal).finally(() => {
+        timing.embeddingMs = (timing.embeddingMs ?? 0) + performance.now() - started;
+      });
+      dimensions ??= vectors[0].length;
+      if (vectors[0].length !== dimensions) throw new HttpError(502, 'Ollama changed embedding dimensions during indexing.');
+      signal.throwIfAborted();
+      timing.stage = 'persistence';
+      await Chunk.insertMany(batch.map((chunk, index) => ({
+        ...chunk, documentId: doc._id, title: doc.title, revision, part: offset + index + 1,
+        embedding: vectors[index], embeddingModel,
+      })));
+      await advance?.(offset + batch.length);
+    }
+  }
+
+  function publishedFields(plan: IndexPlan, revision: string) {
+    return {
+      parts: plan.chunks.length, activeRevision: revision, indexVersion: currentIndexVersion, embeddingModel,
+      ...(plan.pages === undefined ? {} : {
+        pages: plan.pages, ocrPages: plan.ocrPages, ocrEnabled: plan.ocrEnabled, unindexedPages: plan.unindexedPages,
+      }),
+    };
+  }
+
+  async function ingest(title: string, source: DocumentSource, visibility: Visibility, signal: AbortSignal, timing: IndexTiming, sampleKey?: string) {
+    const digest = sourceDigest(source);
+    const previous = await Document.findOne({ sourceDigest: digest, visibility, status: 'ready' }).select(recordFields);
+    if (previous) return { created: false, record: documentRecord(previous, embeddingModel) };
+
+    const plan = await parseSource(source, signal, timing);
+    const revision = randomUUID();
+    timing.stage = 'persistence';
     const doc = await Document.create({
-      title, parts: parts.length, status: 'indexing', embeddingModel, visibility, sampleKey,
+      title, parts: plan.chunks.length, status: 'indexing', embeddingModel, visibility, sampleKey,
+      sourceKind: source.kind, sourceBytes: source.bytes, sourceDigest: digest,
     });
     try {
-      let dimensions: number | undefined;
-      for (let i = 0; i < parts.length; i += 8) {
-        const batch = parts.slice(i, i + 8);
-        const vectors = await ai.embed(batch);
-        dimensions ??= vectors[0].length;
-        if (vectors[0].length !== dimensions) throw new HttpError(502, 'Ollama changed embedding dimensions during indexing.');
-        await Chunk.insertMany(batch.map((part, index) => ({
-          documentId: doc._id, title, text: part, part: i + index + 1, embedding: vectors[index], embeddingModel,
-        })));
-      }
-      doc.status = 'ready';
-      await doc.save();
-      return doc;
+      await writeChunks(doc, revision, plan, signal, timing);
+      signal.throwIfAborted();
+      const published = await Document.findOneAndUpdate({ _id: doc._id, status: 'indexing' }, {
+        $set: { ...publishedFields(plan, revision), status: 'ready' },
+      }, { new: true }).select(recordFields);
+      if (!published) throw new HttpError(409, 'The document changed during indexing. Upload it again.');
+      return { created: true, record: documentRecord(published, embeddingModel) };
     } catch (error) {
-      await Chunk.deleteMany({ documentId: doc._id });
-      await Document.deleteOne({ _id: doc._id });
+      // A write can be acknowledged late. Remove incomplete uploads only if the ready state was not published.
+      const abandoned = await Document.updateOne({ _id: doc._id, status: 'indexing' }, { status: 'deleting' });
+      if (abandoned.modifiedCount) {
+        await Chunk.deleteMany({ documentId: doc._id, revision });
+        await Document.deleteOne({ _id: doc._id, status: 'deleting' });
+      }
       throw error;
     }
   }
 
-  router.get('/', async (req, res) => {
-    res.json(await Document.find({ status: 'ready', ...visibleDocuments(account(req).role) })
-      .select('title parts createdAt embeddingModel visibility').sort({ createdAt: -1 }).lean());
-  });
-
   const writes = throttle(20, 'Document request limit reached. Try again in a minute.');
-  router.post('/', allow('admin', 'operator'), writes, upload.single('file'), async (req, res) => {
-    const { title, text, visibility } = parse(docInput, req.body ?? {});
-    if (visibility === 'admin' && account(req).role !== 'admin') throw new HttpError(403, 'Administrator access is required.');
-    if (!req.file && !text?.trim()) throw new HttpError(400, 'Upload a file or paste text.');
-    await ai.exclusive(async () => {
-      const content = req.file ? await extractFile(req.file) : text!;
-      const label = title || req.file?.originalname.trim().slice(0, 160) || 'Untitled runbook';
-      const result = await ingest(label, content, visibility);
-      res.status(201).json(result);
-    });
+  router.get('/', async (req, res) => {
+    const documents = await Document.find({ status: 'ready', ...visibleDocuments(account(req).role) })
+      .select(recordFields).sort({ createdAt: -1 });
+    res.json(documents.map(doc => documentRecord(doc, embeddingModel)));
   });
 
-  router.post('/samples', allow('admin', 'operator'), writes, async (_req, res) => {
-    const indexed = await ai.exclusive(async () => {
+  router.post('/', allow('admin', 'operator'), writes, upload.single('file'), async (req, res) => {
+    const result = await measureIndex(res, 'ingestion', async (signal, timing) => {
+      timing.stage = 'parsing';
+      const { title, text, visibility } = parse(docInput, req.body ?? {});
+      if (visibility === 'admin' && account(req).role !== 'admin') throw new HttpError(403, 'Administrator access is required.');
+      if (req.file && text?.trim()) throw new HttpError(400, 'Choose a file or paste text before indexing. Both inputs are filled.');
+      if (!req.file && !text?.trim()) throw new HttpError(400, 'Upload a file or paste text.');
+      const source = req.file ? fileSource(req.file) : textSource(text!);
+      const label = title || req.file?.originalname.trim().slice(0, 160) || 'Untitled runbook';
+      timing.stage = 'queue';
+      const queued = performance.now();
+      return ai.exclusive(async () => {
+        timing.queueMs = performance.now() - queued;
+        const viewer = await authenticate(req);
+        if (viewer.role === 'viewer' || (visibility === 'admin' && viewer.role !== 'admin')) {
+          throw new HttpError(403, 'Your account does not have access to this action.');
+        }
+        const upload = await ingest(label, source, visibility, signal, timing);
+        timing.unchanged = !upload.created;
+        return upload;
+      }, signal);
+    });
+    res.status(result.created ? 201 : 200).json({ ...result.record, alreadyIndexed: !result.created });
+  });
+
+  router.post('/samples', allow('admin', 'operator'), writes, async (req, res) => {
+    const queued = performance.now();
+    const indexed = await measureIndex(res, 'ingestion', (signal, timing) => ai.exclusive(async () => {
+      timing.queueMs = performance.now() - queued;
+      if ((await authenticate(req)).role === 'viewer') throw new HttpError(403, 'Write access is required.');
       let added = 0;
       for (const sample of runbooks) {
-        const existing = await Document.exists({
-          status: 'ready', embeddingModel, visibility: { $ne: 'admin' },
-          $or: [{ sampleKey: sample.key }, { title: sample.title, sampleKey: { $exists: false } }],
-        });
+        signal.throwIfAborted();
+        const existing = await Document.exists({ status: 'ready', visibility: { $ne: 'admin' }, sampleKey: sample.key });
         if (existing) continue;
-        await ingest(sample.title, sample.text, 'workspace', sample.key);
-        added++;
+        const result = await ingest(sample.title, textSource(sample.text), 'workspace', signal, timing, sample.key);
+        if (result.created) added++;
       }
+      timing.unchanged = !added;
       return added;
-    });
+    }, signal));
     res.json({ indexed });
+  });
+
+  router.post('/:id/reindex', allow('admin', 'operator'), writes, async (req, res) => {
+    const id = parse(objectId, req.params.id);
+    const queued = performance.now();
+    const record = await measureIndex(res, 'reindex', (signal, timing) => ai.exclusive(async () => {
+      timing.queueMs = performance.now() - queued;
+      timing.stage = 'persistence';
+      const viewer = await authenticate(req);
+      if (viewer.role === 'viewer') throw new HttpError(403, 'Write access is required.');
+      const filter = { _id: id, status: 'ready', ...visibleDocuments(viewer.role) };
+      const current = await Document.findOne(filter).select('+sourceBytes');
+      if (!current) throw new HttpError(404, 'Document not found.');
+      if (current.reindex) throw new HttpError(409, 'Re-indexing is already in progress for this document.');
+      if (!shouldReindex(current, embeddingModel) && !current.reindexFailed) {
+        timing.unchanged = true;
+        return documentRecord(current, embeddingModel);
+      }
+      const sample = bundledSource(current.sampleKey);
+      const source: DocumentSource | undefined = current.sourceKind && current.sourceBytes
+        ? { kind: current.sourceKind, bytes: current.sourceBytes } : sample ? textSource(sample.text) : undefined;
+      if (!source) throw new HttpError(409, 'The original file is unavailable. Upload the original document again to update its index.');
+      signal.throwIfAborted();
+      const revision = randomUUID();
+      const acquired = await Document.updateOne({
+        ...filter, activeRevision: current.activeRevision ?? null, reindex: null,
+      }, { $set: { reindex: { revision, total: 0, completed: 0 } }, $unset: { reindexFailed: 1 } });
+      if (!acquired.modifiedCount) throw new HttpError(409, 'The document changed before re-indexing. Refresh and retry.');
+      const staged = { ...filter, 'reindex.revision': revision };
+      let published: StoredDocument;
+      try {
+        const plan = await parseSource(source, signal, timing);
+        timing.stage = 'persistence';
+        const progress = await Document.updateOne(staged, { $set: { 'reindex.total': plan.chunks.length } });
+        if (!progress.matchedCount) throw new HttpError(409, 'The indexing job was superseded.');
+        await writeChunks(current, revision, plan, signal, timing, async completed => {
+          const progress = await Document.updateOne(staged, { $set: { 'reindex.completed': completed } });
+          if (!progress.matchedCount) throw new HttpError(409, 'The indexing job was superseded.');
+        });
+        signal.throwIfAborted();
+        const swapped = await Document.findOneAndUpdate(staged, {
+          $set: publishedFields(plan, revision),
+          $unset: { reindex: 1, reindexFailed: 1 },
+        }, { new: true }).select(recordFields);
+        if (!swapped) throw new HttpError(409, 'The document changed during re-indexing. Refresh and retry.');
+        published = swapped;
+      } catch (error) {
+        // Only the owner of an unpublished revision can discard it, even if the swap acknowledgement was lost.
+        const failed = await Document.updateOne({ ...staged, activeRevision: { $ne: revision } }, {
+          $unset: { reindex: 1 }, $set: { reindexFailed: true },
+        });
+        if (failed.modifiedCount) await Chunk.deleteMany({ documentId: current._id, revision });
+        throw error;
+      }
+      try { await Chunk.deleteMany({ documentId: current._id, revision: current.activeRevision ?? null }); }
+      catch { logEvent('warn', 'retired_index_cleanup_failed'); }
+      return documentRecord(published, embeddingModel);
+    }, signal));
+    res.json(record);
   });
 
   router.delete('/:id', allow('admin', 'operator'), writes, async (req, res) => {
     const id = parse(objectId, req.params.id);
-    await ai.exclusive(async () => {
-      const filter = { _id: id, ...visibleDocuments(account(req).role) };
-      const doc = await Document.findOneAndUpdate(filter, { status: 'deleting' });
-      if (!doc) throw new HttpError(404, 'Document not found.');
+    await useRequestSignal(res, signal => ai.exclusive(async () => {
+      const viewer = await authenticate(req);
+      if (viewer.role === 'viewer') throw new HttpError(403, 'Write access is required.');
+      const filter = { _id: id, status: 'ready', ...visibleDocuments(viewer.role) };
+      signal.throwIfAborted();
+      const doc = await Document.findOneAndUpdate({ ...filter, reindex: null }, { status: 'deleting' });
+      if (!doc) {
+        if (await Document.exists(filter)) throw new HttpError(409, 'Wait for re-indexing to complete before deleting the document.');
+        throw new HttpError(404, 'Document not found.');
+      }
       await Chunk.deleteMany({ documentId: doc._id });
-      await Document.deleteOne(filter);
-    });
+      await Document.deleteOne({ _id: doc._id, status: 'deleting' });
+    }, signal));
     res.sendStatus(204);
   });
 

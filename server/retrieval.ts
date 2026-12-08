@@ -7,22 +7,48 @@ import { rank, validVector } from './rag.js';
 import type { Passage } from './rag.js';
 
 export class Retrieval {
-  constructor(private ai: Ollama, private model: string) {}
+  constructor(private ai: Ollama, private model: string, private topK = 4) {}
 
-  private async documents(role: Role, strategy: Strategy, ids?: string[]): Promise<Passage[]> {
+  private async documents(role: Role, strategy: Strategy, ids?: string[], retries = 2): Promise<Passage[]> {
     const needsVector = strategy !== 'keyword';
-    const docs = await Document.find({
+    const eligible = {
       status: 'ready', ...visibleDocuments(role), ...(needsVector ? { embeddingModel: this.model } : {}),
       ...(ids ? { _id: { $in: ids } } : {}),
-    }).select('_id').lean();
+    };
+    const docs = await Document.find(eligible).select('_id activeRevision parts').lean();
+    if (!docs.length) return [];
+    const revisions = docs.flatMap(doc => doc.activeRevision ? [doc.activeRevision] : []);
+    const legacy = docs.flatMap(doc => doc.activeRevision ? [] : [doc._id]);
     const chunks = await Chunk.find({
       documentId: { $in: docs.map(doc => doc._id) }, ...(needsVector ? { embeddingModel: this.model } : {}),
-    }).select(needsVector ? 'documentId title part text embedding' : 'documentId title part text').limit(5001).lean();
+      $or: [
+        ...(revisions.length ? [{ revision: { $in: revisions } }] : []),
+        ...(legacy.length ? [{ revision: null, documentId: { $in: legacy } }] : []),
+      ],
+    }).select('documentId revision title part page text' + (needsVector ? ' embedding' : '')).limit(5001).lean();
     if (chunks.length > 5000) throw new HttpError(422, 'Knowledge search is limited to 5,000 chunks.');
-    return chunks.map(chunk => ({
-      recordId: chunk.documentId.toString(), kind: 'document', title: chunk.title,
-      part: chunk.part, text: chunk.text, embedding: chunk.embedding,
-    }));
+    const active = new Map(docs.map(doc => [String(doc._id), doc.activeRevision ?? null]));
+    const counts = new Map<string, number>();
+    const passages = chunks.flatMap((chunk): Passage[] => {
+      const recordId = String(chunk.documentId);
+      if (active.get(recordId) !== (chunk.revision ?? null)) return [];
+      counts.set(recordId, 1 + (counts.get(recordId) ?? 0));
+      return [{ recordId, kind: 'document', title: chunk.title, part: chunk.part,
+        text: chunk.text, embedding: chunk.embedding, passageId: String(chunk._id),
+        ...(chunk.page != null ? { page: chunk.page } : {}),
+      }];
+    });
+    // A reader can have captured the old pointer just before the old chunks were retired.
+    const incomplete = docs.filter(doc => counts.get(String(doc._id)) !== doc.parts);
+    if (incomplete.length) {
+      const latest = await Document.find({ ...eligible, _id: { $in: incomplete.map(doc => doc._id) } })
+        .select('_id activeRevision').lean();
+      if (latest.length !== incomplete.length || latest.some(doc => (doc.activeRevision ?? null) !== active.get(String(doc._id)))) {
+        if (!retries) throw new HttpError(503, 'The knowledge index changed during retrieval. Try again.');
+        return this.documents(role, strategy, ids, retries - 1);
+      }
+    }
+    return passages;
   }
 
   async compareQueries(queries: string[], role: Role, strategy: Strategy, ids: string[]) {
@@ -37,7 +63,9 @@ export class Retrieval {
     return results;
   }
 
-  async retrieve(query: string, role: Role, strategy: Strategy, corpus: 'all' | 'documents' | 'incidents', signal?: AbortSignal): Promise<Evidence[]> {
+  async retrieve(query: string, role: Role, strategy: Strategy, corpus: 'all' | 'documents' | 'incidents',
+      signal?: AbortSignal, onEmbedding?: (ms: number) => void,
+      onStage?: (stage: 'embedding' | 'retrieval') => void): Promise<Evidence[]> {
     signal?.throwIfAborted();
     const passages = corpus === 'incidents' ? [] : await this.documents(role, strategy);
     const needsVector = strategy !== 'keyword';
@@ -45,8 +73,16 @@ export class Retrieval {
     const resolved = corpus === 'documents' ? [] : await Incident.find({
       status: 'Resolved', resolution: { $nin: ['', null] },
     }).sort({ updatedAt: -1 }).limit(50).lean();
+    signal?.throwIfAborted();
     if (!passages.length && !resolved.length) return [];
-    const vector = needsVector ? (await this.ai.embed([query], signal))[0] : [];
+    let vector: number[] = [];
+    if (needsVector) {
+      onStage?.('embedding');
+      const embeddingStart = performance.now();
+      [vector] = await this.ai.embed([query], signal);
+      onEmbedding?.(performance.now() - embeddingStart);
+      onStage?.('retrieval');
+    }
     const historical = resolved.map(item => ({
       item,
       passage: {
@@ -59,7 +95,10 @@ export class Retrieval {
       const missing = historical.filter(({ passage }) => !passage.embedding);
       for (let i = 0; i < missing.length; i += 8) {
         const batch = missing.slice(i, i + 8);
+        onStage?.('embedding');
         const vectors = await this.ai.embed(batch.map(({ passage }) => passage.title + ' ' + passage.text), signal);
+        onStage?.('retrieval');
+        signal?.throwIfAborted();
         await Promise.all(batch.map(async ({ item, passage }, index) => {
           if (!validVector(vectors[index], vector.length)) return;
           passage.embedding = vectors[index];
@@ -69,8 +108,9 @@ export class Retrieval {
         }));
       }
     }
+    signal?.throwIfAborted();
     passages.push(...historical.map(({ passage }) => passage));
-    return rank(query, vector, passages, 4, strategy).map(({ embedding: _embedding, ...source }, index) => ({
+    return rank(query, vector, passages, this.topK, strategy).map(({ embedding: _embedding, ...source }, index) => ({
       ...source, id: index + 1,
     }));
   }
