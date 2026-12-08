@@ -14,7 +14,8 @@
     "start": "node --env-file-if-exists=.env dist-server/server/index.js",
     "test": "node --import tsx --test server/*.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
-    "eval": "node --env-file-if-exists=.env --import tsx evaluation/run.ts"
+    "eval": "node --env-file-if-exists=.env --import tsx evaluation/run.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.5.2",
