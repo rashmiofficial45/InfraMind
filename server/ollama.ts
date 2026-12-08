@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { HttpError } from './config.js';
 import type { Config } from './config.js';
 import { lineFormat, lineInstructions, responseFormat, selectionInstructions } from './grounding.js';
@@ -103,17 +104,25 @@ export class Ollama {
     }
   }
 
-  private async post<T>(path: string, body: object, signal: AbortSignal | undefined, consume: (response: Response) => Promise<T>) {
+  private async post<T>(path: string, body: object, signal: AbortSignal | undefined,
+      consume: (response: Response) => Promise<T>, retryUnavailable = false) {
     const deadline = AbortSignal.timeout(this.config.aiTimeoutMs);
     const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const send = () => fetch(this.config.ollama + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: requestSignal,
+    });
     let response: Response;
     try {
-      response = await fetch(this.config.ollama + path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: requestSignal,
-      });
+      response = await send();
+      if (retryUnavailable && (response.status === 502 || response.status === 503)) {
+        // A rejected request has emitted no content. Keep this retry inside the original deadline and queue slot.
+        await response.body?.cancel().catch(() => undefined);
+        await delay(250, undefined, { signal: requestSignal });
+        response = await send();
+      }
     } catch {
       if (signal?.aborted) throw signal.reason;
       if (deadline.aborted) throw new HttpError(503, 'Ollama timed out.', 'OLLAMA_TIMEOUT');
@@ -172,6 +181,6 @@ export class Ollama {
         }
       }
       throw new HttpError(502, 'Ollama closed the stream before generation finished.', 'OLLAMA_PROTOCOL');
-    });
+    }, true);
   }
 }

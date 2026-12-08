@@ -1,10 +1,56 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contextualQuery, indexEvidence, linePrompt, planEvidence, readLineSelection, validateSelection } from './grounding.js';
+import { questionComponents, contextualQuery, indexEvidence, linePrompt, planComponentEvidence, planEvidence, readComponentSelection, readLineSelection, validateSelection } from './grounding.js';
 import type { Evidence } from '../shared/contracts.js';
 
 const sources: Evidence[] = [{ id: 1, recordId: 'runbook', kind: 'document', title: 'HTTP 502',
   part: 1, text: 'Inspect reverse proxy logs. Record the request timestamp.', score: .8, semantic: .8, keyword: .8 }];
+
+test('a comparison prompt and publication require distinct evidence for both sides', () => {
+  const question = 'Compare the Orbit upstream timeout with the Mesa warning replica lag threshold.';
+  const evidence = [
+    { ...sources[0], title: 'Orbit API', text: 'The upstream timeout is 19 seconds. The replica health check runs each day.' },
+    { ...sources[0], id: 2, title: 'Mesa Database', text: 'The warning replica lag threshold is 54 seconds. The critical replica lag threshold is 93 seconds.' },
+  ];
+  const parts = questionComponents(question);
+  assert.deepEqual(parts, ['the Orbit upstream timeout', 'the Mesa warning replica lag threshold']);
+  const plan = planComponentEvidence(evidence, parts);
+  assert.deepEqual(plan.groups.map(group => group.ids), [[1], [2]]);
+  const partial = readComponentSelection('{"lines":[1]}', plan, evidence);
+  assert.deepEqual(partial.missing, [2]);
+  assert.equal(partial.selection.text, 'The upstream timeout is 19 seconds. [1]');
+  const complete = readComponentSelection('{"lines":[2,1]}', plan, evidence);
+  assert.deepEqual(complete.missing, []);
+  assert.equal(complete.selection.text, 'The upstream timeout is 19 seconds. [1]\n\nThe warning replica lag threshold is 54 seconds. [2]');
+});
+
+test('a nearby value cannot fill a comparison item with no supporting passage', () => {
+  const question = 'Compare the Orbit upstream timeout with the Mesa warning replica lag threshold.';
+  const evidence = [
+    { ...sources[0], title: 'Orbit API', text: 'The upstream timeout is 19 seconds.' },
+    { ...sources[0], id: 2, title: 'Mesa Database', text: 'The critical replica lag threshold is 93 seconds.' },
+  ];
+  const plan = planComponentEvidence(evidence, questionComponents(question));
+  assert.deepEqual(plan.groups.map(group => group.ids), [[1], []]);
+  assert.deepEqual(readComponentSelection('{"lines":[1]}', plan, evidence).missing, [2]);
+  assert.equal(readComponentSelection('{"lines":[1,9]}', plan, evidence).selection.state, 'invalid');
+});
+
+test('coordinated questions ground an ownership fact in a table and an approval in a separate passage', () => {
+  const question = 'Which team owns Quartz service logs and which approves Quartz retention exceptions?';
+  const evidence = [
+    { ...sources[0], title: 'Quartz log policy', text: '| Log class | Owner |\n| --- | --- |\n| Service | Platform Support |\n| Audit | Archive Operations |\n\nThe archive group owns retention exceptions.' },
+    { ...sources[0], id: 2, title: 'Quartz log policy', text: 'A retention exception requires the archive group to approve it.' },
+  ];
+  const parts = questionComponents(question);
+  assert.equal(parts.length, 2);
+  const plan = planComponentEvidence(evidence, parts);
+  assert.deepEqual(plan.groups.map(group => group.ids), [[1], [2]]);
+  const checked = readComponentSelection('{"lines":[1,2]}', plan, evidence);
+  assert.deepEqual(checked.missing, []);
+  assert.match(checked.selection.text ?? '', /Platform Support/);
+  assert.match(checked.selection.text ?? '', /approve it/);
+});
 
 test('a topic change stays standalone even after a grounded turn', () => {
   assert.equal(contextualQuery('How do I bake banana bread?', 'How do I investigate HTTP 502?'), 'How do I bake banana bread?');
@@ -44,6 +90,13 @@ test('a generic related passage does not qualify as evidence for a requested exa
   const { indexEvidence } = await import('./grounding.js');
   assert.deepEqual(indexEvidence(sources, 'What exact upstream port is documented?'), []);
   assert.ok(indexEvidence(sources, 'Which logs should I inspect?').length > 0);
+});
+
+test('certificate renewal evidence cannot answer a passphrase question', () => {
+  const renewal = { ...sources[0], title: 'Certificate renewal', text: 'Certificate renewal is scheduled 26 days before expiration.' };
+  const question = 'What is the API certificate private key passphrase?';
+  assert.deepEqual(indexEvidence([renewal], question), []);
+  assert.equal(readLineSelection('{"lines":[1]}', indexEvidence([renewal]), [renewal], undefined, question).state, 'abstained');
 });
 
 test('replica lag thresholds do not answer a request for a database connection pool size', () => {

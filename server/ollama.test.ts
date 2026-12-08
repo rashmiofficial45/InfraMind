@@ -53,6 +53,18 @@ test('Ollama usage includes prompt and generated tokens when provided', async t 
   assert.equal(result.tokens, 4);
 });
 
+test('generation retries one provider availability failure before any answer is consumed', async t => {
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++attempts === 1) return new Response('restarting', { status: 503 });
+    return new Response('{"message":{"content":"answer"}}\n{"done":true}\n');
+  });
+  const output: string[] = [];
+  await new Ollama(readConfig({})).generate('', async text => { output.push(text); }, new AbortController().signal);
+  assert.deepEqual(output, ['answer']);
+  assert.equal(attempts, 2);
+});
+
 test('the inference slot is released after failure', async () => {
   const ollama = new Ollama(readConfig({ AI_QUEUE_LIMIT: '0' }));
   await assert.rejects(ollama.exclusive(async () => {

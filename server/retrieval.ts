@@ -65,7 +65,7 @@ export class Retrieval {
 
   async retrieve(query: string, role: Role, strategy: Strategy, corpus: 'all' | 'documents' | 'incidents',
       signal?: AbortSignal, onEmbedding?: (ms: number) => void,
-      onStage?: (stage: 'embedding' | 'retrieval') => void): Promise<Evidence[]> {
+      onStage?: (stage: 'embedding' | 'retrieval') => void, components: string[] = []): Promise<Evidence[]> {
     signal?.throwIfAborted();
     const passages = corpus === 'incidents' ? [] : await this.documents(role, strategy);
     const needsVector = strategy !== 'keyword';
@@ -76,10 +76,11 @@ export class Retrieval {
     signal?.throwIfAborted();
     if (!passages.length && !resolved.length) return [];
     let vector: number[] = [];
+    let componentVectors: number[][] = [];
     if (needsVector) {
       onStage?.('embedding');
       const embeddingStart = performance.now();
-      [vector] = await this.ai.embed([query], signal);
+      [vector, ...componentVectors] = await this.ai.embed([query, ...components], signal);
       onEmbedding?.(performance.now() - embeddingStart);
       onStage?.('retrieval');
     }
@@ -110,7 +111,14 @@ export class Retrieval {
     }
     signal?.throwIfAborted();
     passages.push(...historical.map(({ passage }) => passage));
-    return rank(query, vector, passages, this.topK, strategy).map(({ embedding: _embedding, ...source }, index) => ({
+    const ranked = rank(query, vector, passages, this.topK, strategy);
+    const byPart = components.flatMap((part, i) => rank(part, componentVectors[i] ?? [], passages, 1, strategy));
+    const selected = new Map<string, typeof ranked[number]>();
+    for (const passage of [...byPart, ...ranked]) {
+      const key = passage.passageId ?? `${passage.kind}:${passage.recordId}:${passage.part}`;
+      if (!selected.has(key)) selected.set(key, passage);
+    }
+    return [...selected.values()].slice(0, this.topK).map(({ embedding: _embedding, ...source }, index) => ({
       ...source, id: index + 1,
     }));
   }

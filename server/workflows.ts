@@ -10,7 +10,8 @@ import { visibleDocuments } from './knowledge.js';
 import { Conversation, Document, Incident } from './models.js';
 import { recordOperation } from './observability.js';
 import type { GenerationMetrics, Ollama } from './ollama.js';
-import { abstention, contextualQuery, linePrompt, needsClarification, planEvidence, readLineSelection } from './grounding.js';
+import { abstention, questionComponents, componentPrompt, contextualQuery, linePrompt, needsClarification,
+  planComponentEvidence, planEvidence, readComponentSelection, readLineSelection } from './grounding.js';
 import type { Retrieval } from './retrieval.js';
 import { runbooks, unrelatedQuestions } from './samples.js';
 
@@ -184,10 +185,11 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string) 
         if (input.incidentId && !incident) throw new HttpError(404, 'Incident not found.');
         const incidentContext = incident ? `\nIncident: ${incident.title} — ${incident.description.slice(0, 700)}` : '';
         const question = contextualQuery(input.question, existing?.turns.at(-1)?.question) + incidentContext;
+        const parts = questionComponents(input.question);
         stage = 'retrieval';
         startedRetrieval = performance.now();
         const sources = needsClarification(question) ? [] : await retrieval.retrieve(
-          question, viewer.role, 'hybrid', 'all', signal, ms => { embeddingMs = ms; }, current => { stage = current; },
+          question, viewer.role, 'hybrid', 'all', signal, ms => { embeddingMs = ms; }, current => { stage = current; }, parts,
         );
         retrievalMs = performance.now() - startedRetrieval;
         sourceCount = sources.length;
@@ -198,24 +200,30 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string) 
         let answer = abstention;
         let citations: Citation[] = [];
         const plan = planEvidence(sources, input.question, question);
+        const scoped = parts.length ? planComponentEvidence(sources, parts) : undefined;
         if (plan.conflict && !plan.lines.length) {
           answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
         }
-        if (plan.lines.length) {
+        if ((scoped?.lines ?? plan.lines).length) {
           const format = requestedAnswerFormat(plan.question.split(/\n(?:Previous topic|Incident):/)[0]);
           let proposal = '';
           stage = 'generation';
-          performanceDetails = await ai.generate(linePrompt(plan.question, plan.lines, format), async token => {
+          const prompt = scoped ? componentPrompt(question, scoped) : linePrompt(plan.question, plan.lines, format);
+          performanceDetails = await ai.generate(prompt, async token => {
             proposal += token;
           }, signal, 'lines');
           stage = 'validation';
-          const checked = readLineSelection(proposal, plan.lines, sources, format, plan.question);
+          const coverage = scoped && readComponentSelection(proposal, scoped, sources);
+          const checked = coverage?.selection ?? readLineSelection(proposal, plan.lines, sources, format, plan.question);
           if (checked.state === 'invalid') {
             throw new HttpError(502, 'Ollama returned an invalid grounded response.', 'INVALID_MODEL_RESPONSE');
           }
           if (checked.state === 'answered') {
-            state = plan.partial ? 'partial' : 'answered';
+            state = plan.partial || coverage?.missing.length ? 'partial' : 'answered';
             answer = checked.text;
+            if (coverage?.missing.length) {
+              answer += '\n\nInsufficient verified evidence for question item ' + coverage.missing.join(', ') + '.';
+            }
             citations = checked.citations;
           }
         }
