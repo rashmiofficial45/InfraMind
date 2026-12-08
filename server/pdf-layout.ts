@@ -1,0 +1,411 @@
+import { getResolvedPDFJS } from 'unpdf';
+import type { PDFDocumentProxy, PDFPageProxy, TextItem } from 'unpdf/pdfjs';
+import type { PdfOcr } from './pdf-ocr.js';
+
+export interface PdfPageResult {
+  page: number;
+  text: string;
+  mode: 'text' | 'ocr' | 'unreadable';
+  warning?: 'no-text-layer' | 'ocr-empty' | 'ocr-failed';
+}
+
+interface ExtractionOptions {
+  signal?: AbortSignal;
+  ocr?: PdfOcr;
+}
+
+interface Span {
+  text: string;
+  x: number;
+  right: number;
+  y: number;
+  size: number;
+  font: string;
+  monospace: boolean;
+}
+
+interface Row {
+  spans: Span[];
+  cells: string[];
+  columns: number[];
+  text: string;
+  x: number;
+  y: number;
+  right: number;
+  size: number;
+  monospace: boolean;
+}
+
+interface Shape {
+  left: number;
+  bottom: number;
+  right: number;
+  top: number;
+  strokeOnly: boolean;
+  closedOutline: boolean;
+}
+
+const alignment = 4;
+
+function joinSpans(spans: Span[]) {
+  let result = spans[0].text.trimStart();
+  for (let i = 1; i < spans.length; i++) {
+    const left = spans[i - 1];
+    const right = spans[i];
+    const gap = right.x - left.right;
+    if (gap > Math.min(left.size, right.size) * .14 && !/\s$/.test(result) && !/^\s/.test(right.text)) result += ' ';
+    result += right.text;
+  }
+  return result.trimEnd();
+}
+
+function makeRow(spans: Span[]): Row {
+  const cells: Span[][] = [];
+  for (const span of spans) {
+    const last = cells.at(-1)?.at(-1);
+    if (last && span.x - last.right < Math.max(span.size, last.size) * 1.45) cells.at(-1)!.push(span);
+    else cells.push([span]);
+  }
+  return {
+    spans, cells: cells.map(joinSpans), columns: cells.map(cell => cell[0].x), text: joinSpans(spans),
+    x: spans[0].x, y: spans[0].y, right: spans.at(-1)!.right,
+    size: spans.reduce((size, span) => Math.max(size, span.size), 0), monospace: spans.every(span => span.monospace),
+  };
+}
+
+function textRows(spans: Span[]) {
+  const rows: Span[][] = [];
+  for (const span of spans) {
+    const row = rows.at(-1);
+    if (row && Math.abs(span.y - row[0].y) <= 1.8 && span.x >= row.at(-1)!.x - 1) row.push(span);
+    else rows.push([span]);
+  }
+  return rows.map(makeRow);
+}
+
+function bodyFontSize(rows: Row[]) {
+  const sizes = new Map<number, number>();
+  const prose = rows.filter(row => row.cells.length === 1 && !row.monospace);
+  for (const row of prose.length > 1 ? prose : rows.filter(row => !row.monospace)) {
+    const size = Math.round(row.size * 2) / 2;
+    sizes.set(size, (sizes.get(size) ?? 0) + row.text.length);
+  }
+  return [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? rows[0]?.size ?? 11;
+}
+
+function isClosedOutline(path: ArrayLike<number> | undefined) {
+  if (!path || path[0] !== 0) return false;
+  // A compact PDF.js path encodes move, line, cubic, quadratic, and close with 0–4.
+  const commandLengths = [3, 3, 7, 5, 1];
+  for (let offset = 3; offset < path.length;) {
+    const operation = path[offset];
+    if (operation === 4) return offset === path.length - 1;
+    if (operation === 0 || !commandLengths[operation]) return false;
+    offset += commandLengths[operation];
+  }
+  return false;
+}
+
+async function pageShapes(page: PDFPageProxy, basis: number[]): Promise<Shape[]> {
+  const [{ OPS, Util }, operators] = await Promise.all([getResolvedPDFJS(), page.getOperatorList()]);
+  let matrix = basis;
+  const stack: number[][] = [];
+  const shapes: Shape[] = [];
+  for (const [i, operation] of operators.fnArray.entries()) {
+    const args = operators.argsArray[i];
+    if (operation === OPS.save || operation === OPS.paintFormXObjectBegin) {
+      stack.push(matrix);
+      if (operation === OPS.paintFormXObjectBegin && args?.[0]) matrix = Util.transform(matrix, args[0]);
+    } else if (operation === OPS.restore || operation === OPS.paintFormXObjectEnd) {
+      matrix = stack.pop() ?? matrix;
+    } else if (operation === OPS.transform && args) {
+      matrix = Util.transform(matrix, args);
+    } else if (operation === OPS.constructPath && args?.[2]?.length === 4 &&
+        [OPS.stroke, OPS.closeStroke, OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke,
+          OPS.closeFillStroke, OPS.closeEOFillStroke].includes(args[0])) {
+      const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+      Util.axialAlignedBoundingBox(args[2], matrix, bounds);
+      if (bounds.every(Number.isFinite)) {
+        const [left, bottom, right, top] = bounds;
+        const strokeOnly = args[0] === OPS.stroke || args[0] === OPS.closeStroke;
+        shapes.push({ left, bottom, right, top, strokeOnly, closedOutline: strokeOnly && isClosedOutline(args[1]?.[0]) });
+      }
+    }
+  }
+  return shapes;
+}
+
+function tableEnd(rows: Row[], start: number, shapes: Shape[]) {
+  const first = rows[start];
+  if (first.cells.length < 2 || first.cells.length > 12 || first.cells.some(cell => cell.length > 80)) return start;
+  const columns = first.columns;
+  function aligns(index: number) {
+    const row = rows[index];
+    if (!row || row.columns.length !== columns.length) return false;
+    const distance = rows[index - 1].y - row.y;
+    return distance > 0 && distance <= Math.max(row.size, first.size) * 4.5 &&
+      row.columns.every((value, column) => Math.abs(value - columns[column]) <= alignment);
+  }
+  if (!aligns(start + 1) || !aligns(start + 2)) return start;
+
+  const headerFont = first.spans[0].font;
+  const samples = rows.slice(start + 1, start + 3);
+  const headerStylesDiffer = first.spans.every(span => span.font === headerFont) &&
+    samples.every(row => row.spans.some(span => span.font !== headerFont));
+  const proseColumns = samples.every(row => row.cells.every(cell => cell.split(/\s+/).length >= 7));
+  const widestRow = Math.max(first.right, rows[start + 1].right, rows[start + 2].right);
+  const horizontalRule = (top: number, bottom: number) => shapes.some(shape => shape.strokeOnly &&
+    shape.left <= first.x && shape.right >= widestRow - alignment && shape.top - shape.bottom < 1 &&
+    shape.top < top && shape.top > bottom);
+  const ruled = horizontalRule(first.y, rows[start + 1].y) && horizontalRule(rows[start + 1].y, rows[start + 2].y);
+  // Equal x positions alone are also common in multi-column prose.
+  if (!ruled && (!headerStylesDiffer || proseColumns)) return start;
+  let end = start + 3;
+  while (aligns(end)) end++;
+  return end;
+}
+
+function renderTable(rows: Row[]) {
+  const records = rows.map(row => row.cells.map(cell => cell.replaceAll('\\', '\\\\').replaceAll('|', '\\|')));
+  records.splice(1, 0, rows[0].cells.map(() => '---'));
+  return records.map(row => `| ${row.join(' | ')} |`).join('\n');
+}
+
+function positionOfBox(row: Row, shapes: Shape[]) {
+  const outline = shapes.find(shape => {
+    const width = shape.right - shape.left;
+    const height = shape.top - shape.bottom;
+    const center = (shape.top + shape.bottom) / 2;
+    const gap = row.x - shape.right;
+    return shape.closedOutline && width >= row.size * .45 && width <= row.size * 1.4 &&
+      height >= width * .8 && height <= width * 1.2 && gap >= 0 && gap <= row.size * 1.5 &&
+      center >= row.y && center <= row.y + row.size;
+  });
+  if (!outline) return undefined;
+  // Never assume a status if the outline contains a separate visible mark.
+  const marked = shapes.some(shape => shape !== outline && shape.left >= outline.left && shape.right <= outline.right &&
+    shape.bottom >= outline.bottom && shape.top <= outline.top);
+  return marked ? undefined : outline.left;
+}
+
+function textMarker(row: Row) {
+  const task = /^(?:[-*+]\s+)?\[([ xX])\]\s+(.+)/.exec(row.text);
+  if (task) return { prefix: task[1] === ' ' ? '- [ ] ' : '- [x] ', text: task[2] };
+  const glyph = /^([☐□☑])\s+(.+)/u.exec(row.text);
+  if (glyph) return { prefix: glyph[1] === '☑' ? '- [x] ' : '- [ ] ', text: glyph[2] };
+  const number = /^(\d{1,8})[.)]\s+(.+)/.exec(row.text);
+  if (number) return { prefix: number[1] + '. ', text: number[2] };
+  const bullet = /^(?:[-*+•‣◦▪●]|&#(?:8226|x2022);|&bull;)\s+(.+)/iu.exec(row.text);
+  return bullet ? { prefix: '- ', text: bullet[1] } : undefined;
+}
+
+function codeBlock(rows: Row[]) {
+  const left = rows.reduce((value, row) => Math.min(value, row.x), Infinity);
+  const body = rows.map(row => {
+    const sample = row.spans.find(span => /^[\x20-\x7e]+$/.test(span.text) && span.right > span.x);
+    const measured = sample ? (sample.right - sample.x) / sample.text.length : 0;
+    const characterWidth = measured >= row.size * .2 && measured <= row.size ? measured : row.size * .6;
+    const spaces = (distance: number) => ' '.repeat(Math.min(120, Math.max(0, Math.round(distance / characterWidth))));
+    // PDF.js may return several adjacent spaces as one gap. Its geometry still carries their width.
+    let right = left;
+    let text = '';
+    for (const span of row.spans) {
+      text += spaces(span.x - right) + span.text;
+      right = span.right;
+    }
+    return text;
+  }).join('\n');
+  let backticks = 2;
+  for (const match of body.matchAll(/`+/g)) backticks = Math.max(backticks, match[0].length);
+  const fence = '`'.repeat(backticks + 1);
+  return `${fence}\n${body}\n${fence}`;
+}
+
+function flowingLine(previous: Row, next: Row, x = previous.x) {
+  return Math.abs(next.x - x) <= alignment && Math.abs(next.size - previous.size) < 1 &&
+    previous.y > next.y && previous.y - next.y <= previous.size * 1.7;
+}
+
+function columnSection(rows: Row[], start: number) {
+  const first = rows[start];
+  if (first.columns.length !== 2 || first.monospace) return undefined;
+  const left: Row[] = [];
+  const right: Row[] = [];
+  const hasProse = (column: Row[]) => column.filter(row => row.text.split(/\s+/).length >= 6).length >= 3;
+  let end = start;
+  for (; end < rows.length; end++) {
+    // Reject unconvincing candidates promptly instead of scanning their full extent at each row.
+    if (end - start === 5 && (!hasProse(left) || !hasProse(right))) return undefined;
+    const row = rows[end];
+    if (row.columns.length !== 2 || row.monospace || !row.columns.every((x, i) => Math.abs(x - first.columns[i]) <= alignment)) break;
+    if (end > start && (rows[end - 1].y <= row.y || rows[end - 1].y - row.y > row.size * 3)) break;
+    const split = row.spans.findIndex(span => span.x >= row.columns[1]);
+    if (split < 1 || row.columns[1] - row.spans[split - 1].right < row.size * 2.5) break;
+    left.push(makeRow(row.spans.slice(0, split)));
+    right.push(makeRow(row.spans.slice(split)));
+  }
+  // Short aligned rows could be a borderless table or a form. Reorder only sustained prose columns.
+  return hasProse(left) && hasProse(right) ? { left, right, end } : undefined;
+}
+
+function listIndent(levels: { x: number; width: number }[], x: number, width: number, tolerance: number) {
+  while (levels.length > 1 && x < levels.at(-1)!.x - tolerance) levels.pop();
+  const current = levels.at(-1);
+  if (!current || (x > current.x + tolerance && levels.length < 12)) levels.push({ x, width });
+  else current.width = width;
+  return levels.slice(0, -1).reduce((sum, level) => sum + level.width, 0);
+}
+
+function markdownRows(rows: Row[], bodySize: number, shapes: Shape[]) {
+  const markdown: string[] = [];
+  const boxes = rows.map(row => positionOfBox(row, shapes));
+  const hasProse = rows.some(row => !row.monospace);
+  const isHeading = (row: Row) => row.cells.length === 1 && row.text.length <= 140 && row.size >= bodySize * 1.13 && !row.monospace;
+  function drawnCheck(index: number) {
+    const box = boxes[index];
+    if (box === undefined) return false;
+    const row = rows[index];
+    return [index - 1, index + 1, index - 2, index + 2].some(neighbor => {
+      const otherBox = boxes[neighbor];
+      return otherBox !== undefined && Math.abs(otherBox - box) <= alignment &&
+        Math.abs(rows[neighbor].y - row.y) <= row.size * 4;
+    }) || index > 0 && isHeading(rows[index - 1]) && /\bchecklist\b/i.test(rows[index - 1].text);
+  }
+  let previousKind = '';
+  const listLevels: { x: number; width: number }[] = [];
+  for (let index = 0; index < rows.length;) {
+    const row = rows[index];
+    const end = tableEnd(rows, index, shapes);
+    if (end > index) {
+      markdown.push(renderTable(rows.slice(index, end)));
+      previousKind = 'table';
+      index = end;
+      continue;
+    }
+    const columns = columnSection(rows, index);
+    if (columns) {
+      markdown.push(markdownRows(columns.left, bodySize, shapes), markdownRows(columns.right, bodySize, shapes));
+      previousKind = 'columns';
+      index = columns.end;
+      continue;
+    }
+    const drawn = drawnCheck(index);
+    const marker = textMarker(row) ?? (drawn ? { prefix: '- [ ] ', text: row.text } : undefined);
+    if (hasProse && row.monospace) {
+      let next = index + 1;
+      while (rows[next]?.monospace && rows[next - 1].y > rows[next].y && rows[next - 1].y - rows[next].y <= bodySize * 2) next++;
+      markdown.push(codeBlock(rows.slice(index, next)));
+      previousKind = 'code';
+      index = next;
+    } else if (marker) {
+      const gutter = drawn ? row.x : row.spans.find(span => span.text.trim() && marker.text.startsWith(span.text.trim()))?.x;
+      let next = index + 1;
+      const parts = [marker.text];
+      // A text baseline aligned with the first line's hanging indent belongs to the same item.
+      while (gutter !== undefined && rows[next] && boxes[next] === undefined && !textMarker(rows[next]) &&
+          !isHeading(rows[next]) && flowingLine(rows[next - 1], rows[next], gutter)) parts.push(rows[next++].text);
+      if (previousKind !== 'list') listLevels.length = 0;
+      const markerX = drawn ? boxes[index]! : row.x;
+      const markerWidth = /^\d+\. /.exec(marker.prefix)?.[0].length ?? 2;
+      const indent = listIndent(listLevels, markerX, markerWidth, Math.max(alignment, row.size * .7));
+      const entry = ' '.repeat(indent) + marker.prefix + parts.join(' ');
+      if (previousKind === 'list') markdown[markdown.length - 1] += '\n' + entry;
+      else markdown.push(entry);
+      previousKind = 'list';
+      index = next;
+    } else if (isHeading(row)) {
+      const prefix = row.size >= bodySize * 1.6 ? '#' : '##';
+      markdown.push(`${prefix} ${row.text}`);
+      previousKind = 'heading';
+      index++;
+    } else {
+      if (previousKind === 'prose' && flowingLine(rows[index - 1], row)) markdown[markdown.length - 1] += ' ' + row.text;
+      else markdown.push(row.text);
+      previousKind = 'prose';
+      index++;
+    }
+  }
+  return markdown.join('\n\n');
+}
+
+function plainPage(items: TextItem[]) {
+  return items.map(item => item.str + (item.hasEOL ? '\n' : '')).join('')
+    .replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function textBasis(items: TextItem[]) {
+  if (!items.length) return undefined;
+  const matrix = items[0].transform;
+  const cos = Math.abs(matrix[0]) > Math.abs(matrix[1]) ? Math.sign(matrix[0]) : 0;
+  const sin = cos === 0 ? Math.sign(matrix[1]) : 0;
+  if (!cos && !sin) return undefined;
+  for (const item of items) {
+    const [a, b, c, d] = item.transform;
+    if (item.dir !== 'ltr' || !Number.isFinite(item.width) || !item.transform.every(Number.isFinite) ||
+        cos * a + sin * b < .1 || -sin * c + cos * d < .1 ||
+        Math.abs(-sin * a + cos * b) > .1 || Math.abs(cos * c + sin * d) > .1) return undefined;
+  }
+  return [cos, -sin, sin, cos, 0, 0];
+}
+
+async function extractPage(page: PDFPageProxy) {
+  const { items, styles } = await page.getTextContent();
+  const text = items.filter((item): item is TextItem => 'str' in item);
+  const visible = text.filter(item => item.str.trim());
+  // Normalize consistently oriented quarter-turn text; retain the PDF's source order for mixed rotations or scripts.
+  const basis = textBasis(visible);
+  if (!basis) return plainPage(text);
+  const [a, b, c, d] = basis;
+  const rows = textRows(visible.map(item => {
+    const x = a * item.transform[4] + c * item.transform[5];
+    const y = b * item.transform[4] + d * item.transform[5];
+    return {
+      text: item.str, x, right: x + item.width, y,
+      size: Math.hypot(item.transform[2], item.transform[3]) || item.height,
+      font: item.fontName, monospace: /mono/i.test(styles[item.fontName]?.fontFamily ?? ''),
+    };
+  }));
+  if (!rows.length) return '';
+  const body = bodyFontSize(rows);
+  const left = rows.reduce((x, row) => Math.min(x, row.x), Infinity);
+  const needsShapes = rows.some(row => row.cells.length >= 2 || row.x - left > body * .8);
+  const shapes = needsShapes ? await pageShapes(page, basis).catch(() => []) : [];
+
+  const [leftEdge, bottomEdge, rightEdge, topEdge] = page.view;
+  const verticalBounds = [b * leftEdge + d * bottomEdge, b * rightEdge + d * topEdge];
+  const footerZone = Math.min(...verticalBounds) + Math.abs(verticalBounds[1] - verticalBounds[0]) * .05;
+  const normal = rows.filter(row => row.y > footerZone || row.size > body * .85);
+  const footer = rows.filter(row => row.y <= footerZone && row.size <= body * .85);
+  return [markdownRows(normal, body, shapes), ...footer.map(row => row.text)].filter(Boolean).join('\n\n');
+}
+
+export async function extractPdfPages(pdf: PDFDocumentProxy, { signal, ocr }: ExtractionOptions = {}) {
+  const pages: PdfPageResult[] = [];
+  const usable = (text: string) => /[\p{L}\p{N}]/u.test(text);
+  for (let number = 1; number <= pdf.numPages; number++) {
+    signal?.throwIfAborted();
+    const page = await pdf.getPage(number);
+    let text: string;
+    try { text = await extractPage(page); }
+    finally { page.cleanup(); }
+    signal?.throwIfAborted();
+    if (usable(text)) pages.push({ page: number, text, mode: 'text' });
+    else if (!ocr) pages.push({ page: number, text: '', mode: 'unreadable', warning: 'no-text-layer' });
+    else {
+      try {
+        const recognized = await ocr(number, signal);
+        signal?.throwIfAborted();
+        if (usable(recognized)) pages.push({ page: number, text: recognized, mode: 'ocr' });
+        else pages.push({ page: number, text: '', mode: 'unreadable', warning: 'ocr-empty' });
+      } catch {
+        signal?.throwIfAborted();
+        pages.push({ page: number, text: '', mode: 'unreadable', warning: 'ocr-failed' });
+      }
+    }
+  }
+  return pages;
+}
+
+export async function extractPdfRunbook(pdf: PDFDocumentProxy) {
+  return (await extractPdfPages(pdf)).flatMap(page => page.text || []).join('\n\n');
+}
