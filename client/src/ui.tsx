@@ -1,6 +1,8 @@
+import { useLayoutEffect, useRef } from 'react';
 import { AlertCircle, Boxes, Check, ChevronRight, FileText, Inbox, Radio, X } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { Evidence, Health } from '../../shared/contracts';
+import type { Citation, Evidence, Health } from '../../shared/contracts';
+import { RichText } from './rich-text';
 import { Button } from './ui/button';
 
 export function Brand() {
@@ -35,23 +37,51 @@ export function SourceList({ sources, onSelect }: { sources: Evidence[]; onSelec
   return <div className="source-list">{sources.map(source =>
     <button key={source.id} type="button" className="source-row" onClick={() => onSelect(source)}>
       <span className="source-index">{source.id}</span><span><strong>{source.title}</strong>
-      <small>{source.kind === 'document' ? `Runbook · chunk ${source.part}` : 'Resolved incident'}</small></span><ChevronRight size={15} />
+      <small>{source.kind === 'document' ? `Runbook${source.page ? ` · page ${source.page}` : ''} · chunk ${source.part}`
+        : 'Resolved incident'}</small></span><ChevronRight size={15} />
     </button>,
   )}</div>;
 }
 
+export type SelectedEvidence = Evidence & { citation?: Citation };
+
 export function EvidencePanel({ source, sources, select }:
-  { source: Evidence | null; sources: Evidence[]; select: (source: Evidence | null) => void }) {
+  { source: SelectedEvidence | null; sources: Evidence[]; select: (source: Evidence | null) => void }) {
+  const detail = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const closing = useRef(false);
+  useLayoutEffect(() => {
+    if (source) {
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && focused !== document.body && focused !== detail.current) opener.current = focused;
+      detail.current?.focus({ preventScroll: true });
+    } else if (closing.current) {
+      const target = opener.current?.isConnected ? opener.current : detail.current;
+      target?.focus();
+      closing.current = false;
+      opener.current = null;
+    }
+  }, [source]);
+
+  const ranges = source?.citation?.ranges.filter(({ start, end }) =>
+    Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start < end && end <= source.text.length) ?? [];
   return <Panel title="Evidence" className="evidence-panel"
-    action={source ? <Button aria-label="Close source" variant="ghost" size="icon" onClick={() => select(null)}><X /></Button> : <FileText className="muted" size={18} />}>
-    {source ? <div className="evidence-text" tabIndex={-1} ref={element => { element?.focus({ preventScroll: true }); }}>
-      <span className="kicker">{source.kind === 'document' ? `Source ${source.id} · Chunk ${source.part}` : `Source ${source.id} · Historical incident`}</span>
-      <h3>{source.title}</h3><blockquote>{source.text}</blockquote><dl className="score-list">
+    action={source ? <Button aria-label="Close source" variant="ghost" size="icon" onClick={() => { closing.current = true; select(null); }}><X /></Button> : <FileText className="muted" size={18} />}>
+    {source ? <div className="evidence-text" tabIndex={-1} ref={detail} data-passage-id={source.passageId}>
+      <span className="kicker">{source.kind === 'document'
+        ? `Source ${source.id}${source.page ? ` · Page ${source.page}` : ''} · Chunk ${source.part}`
+        : `Source ${source.id} · Historical incident`}</span>
+      <h3>{source.title}</h3>
+      {ranges.length ? <>
+        {ranges.map(({ start, end }) => <blockquote key={start}><RichText text={source.text.slice(start, end)} variant="evidence" /></blockquote>)}
+        <details><summary>Full retrieved passage</summary><blockquote><RichText text={source.text} variant="evidence" /></blockquote></details>
+      </> : <blockquote><RichText text={source.text} variant="evidence" /></blockquote>}
+      <dl className="score-list">
         <div><dt>Rank score</dt><dd>{source.score.toFixed(3)}</dd></div>
         <div><dt>Semantic</dt><dd>{source.semantic?.toFixed(3) ?? '—'}</dd></div>
         <div><dt>Keyword</dt><dd>{source.keyword.toFixed(3)}</dd></div>
-      </dl></div> : sources.length ? <SourceList sources={sources} onSelect={select} />
-      : <Empty title="No sources to inspect" icon={<Radio size={20} />}>Retrieved passages appear here after a search.</Empty>}
+      </dl></div> : <div ref={detail} tabIndex={-1}>{sources.length ? <SourceList sources={sources} onSelect={select} />
+      : <Empty title="No sources to inspect" icon={<Radio size={20} />}>Retrieved passages appear here after a search.</Empty>}</div>}
   </Panel>;
 }
 

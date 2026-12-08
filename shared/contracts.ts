@@ -66,7 +66,7 @@ export interface Turn {
   answer: string;
   sources: Evidence[];
   citations?: Citation[];
-  state: 'answered' | 'partial' | 'abstained' | 'insufficient';
+  state: 'answered' | 'partial' | 'abstained';
 }
 
 export interface Conversation {

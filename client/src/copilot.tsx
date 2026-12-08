@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent, MouseEvent, ReactNode } from 'react';
+import type { FormEvent, MouseEvent } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, CircleHelp, Cpu, Database, Globe, Plus, Sparkles, Square, Trash2 } from 'lucide-react';
-import type { Conversation, Evidence, Health, Incident, Turn } from '../../shared/contracts';
+import type { Citation, Conversation, Evidence, Health, Incident, Turn } from '../../shared/contracts';
 import { api, streamChat } from './api';
 import { EvidencePanel, Notice, describeError } from './ui';
+import type { SelectedEvidence } from './ui';
 import { Button } from './ui/button';
 import { useData } from './use-data';
+import { RichText } from './rich-text';
 
 const prompts = [
   { text: 'Investigate high CPU on Linux', question: 'How do I investigate high CPU on Linux?', icon: Cpu },
@@ -15,19 +17,6 @@ const prompts = [
 
 type Draft = Omit<Turn, 'state'>;
 
-function RenderAnswer({ text, sources, select }: { text: string; sources: Evidence[]; select: (source: Evidence) => void }) {
-  function inline(value: string): ReactNode[] {
-    return value.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\[\d+\])/g).map((piece, i) => {
-      if (piece.startsWith('**') && piece.endsWith('**') && piece.length > 4) return <strong key={i}>{inline(piece.slice(2, -2))}</strong>;
-      if (piece.startsWith('`') && piece.endsWith('`') && piece.length > 2) return <code key={i}>{piece.slice(1, -1)}</code>;
-      const source = /^\[\d+\]$/.test(piece) ? sources.find(item => item.id === Number(piece.slice(1, -1))) : undefined;
-      return source ? <button type="button" className="citation" key={i} aria-label={`Source ${source.id}: ${source.title}`}
-        onClick={() => select(source)}>{source.id}</button> : piece;
-    });
-  }
-  return <div className="message-answer">{inline(text)}</div>;
-}
-
 export function Copilot({ health, handoff, active }:
   { health: Health | null; handoff: { incident: Incident; nonce: number } | null; active: boolean }) {
   const history = useData<Conversation[]>('/conversations');
@@ -36,7 +25,8 @@ export function Copilot({ health, handoff, active }:
   const [id, setId] = useState<string>();
   const [question, setQuestion] = useState('');
   const [incident, setIncident] = useState<Incident | null>(null);
-  const [source, setSource] = useState<Evidence | null>(null);
+  const [source, setSource] = useState<SelectedEvidence | null>(null);
+  const [evidenceTurn, setEvidenceTurn] = useState<number>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -51,6 +41,7 @@ export function Copilot({ health, handoff, active }:
     setId(undefined);
     setTurns([]);
     setSource(null);
+    setEvidenceTurn(undefined);
     setIncident(null);
     setQuestion('');
     setError('');
@@ -80,6 +71,7 @@ export function Copilot({ health, handoff, active }:
     setError('');
     setNotice('');
     setSource(null);
+    setEvidenceTurn(undefined);
     setQuestion('');
     stickToLatest.current = true;
     let pending: Draft = { question: text, answer: '', sources: [] };
@@ -87,19 +79,26 @@ export function Copilot({ health, handoff, active }:
     try {
       await streamChat({ question: text, conversationId: id, incidentId: incident?._id }, controller.signal, event => {
         if (event.type === 'sources') pending = { ...pending, sources: event.sources };
+        if (event.type === 'citations') {
+          pending = { ...pending, citations: event.citations, sources: event.sources };
+          setSource(current => current && event.sources.some(item => item.id === current.id) ? current : null);
+        }
         if (event.type === 'token') pending = { ...pending, answer: pending.answer + event.text };
         if (event.type === 'done') {
           setId(event.conversationId);
-          setTurns(current => [...current, { ...pending, answer: event.answer, state: event.state }]);
+          setTurns(current => [...current, { ...pending, answer: event.answer, state: event.state,
+            sources: event.sources ?? pending.sources, citations: event.citations ?? pending.citations }]);
           setIncident(null);
-          setNotice(event.state === 'insufficient' ? 'Search completed without evidence.' : 'Answer saved.');
+          setNotice(event.state === 'abstained' ? 'Copilot abstained because the evidence was insufficient.'
+            : event.state === 'partial' ? 'Partial answer saved.' : 'Answer saved.');
           history.refresh();
           return;
         }
         setDraft(pending);
       });
     } catch (error) {
-      setQuestion(text);
+      setSource(null);
+      setQuestion(current => current || text);
       if (controller.signal.aborted) setNotice('Generation stopped.');
       else setError(describeError(error));
     } finally {
@@ -125,9 +124,6 @@ export function Copilot({ health, handoff, active }:
     event.preventDefault();
     if (!abort.current || !draft) return;
     abort.current.abort();
-    setQuestion(draft.question);
-    setDraft(null);
-    setNotice('Generation stopped.');
     composer.current?.focus();
   }
 
@@ -143,8 +139,8 @@ export function Copilot({ health, handoff, active }:
     finally { setLoadingHistory(false); }
   }
 
-  function select(item: Evidence | null) {
-    setSource(item);
+  function select(item: Evidence | null, citation?: Citation) {
+    setSource(item && { ...item, citation });
     if (item && matchMedia('(max-width: 1080px)').matches) evidence.current?.scrollIntoView({ block: 'nearest' });
   }
 
@@ -153,7 +149,7 @@ export function Copilot({ health, handoff, active }:
     void send(question.trim());
   }
 
-  const sources = draft?.sources ?? turns.at(-1)?.sources ?? [];
+  const sources = evidenceTurn === undefined ? draft?.sources ?? turns.at(-1)?.sources ?? [] : turns[evidenceTurn]?.sources ?? [];
   return <div className="copilot-grid">
     <section className="panel chat-panel" aria-label="Copilot conversation">
       <div className="chat-toolbar">
@@ -185,9 +181,14 @@ export function Copilot({ health, handoff, active }:
           <article className="turn" key={i}>
             <div className="message-question">{turn.question}</div>
             <div className="assistant-label"><Sparkles size={16} /> InfraMind</div>
-            <RenderAnswer text={turn.answer || 'Retrieving evidence…'} sources={turn.sources} select={select} />
+            <div className="message-answer"><RichText text={turn.answer || 'Retrieving evidence…'} sources={turn.sources}
+              citations={turn.citations} select={(item, citation) => {
+                setEvidenceTurn(i < all.length - 1 ? i : undefined);
+                select(item, citation);
+              }} /></div>
+            {'state' in turn && turn.state === 'partial' && <p className="muted">Only part of this question has supporting evidence.</p>}
             {turn.sources.length > 0 && i < all.length - 1 && <button className="text-link" type="button"
-              onClick={() => select(turn.sources[0])}>Inspect past evidence <ArrowRight size={15} /></button>}
+              onClick={() => { setEvidenceTurn(i); select(null); evidence.current?.scrollIntoView({ block: 'nearest' }); }}>Inspect past evidence <ArrowRight size={15} /></button>}
           </article>,
         )}
       </div>
@@ -213,6 +214,9 @@ export function Copilot({ health, handoff, active }:
       </div>
     </section>
     <div className="evidence-column" ref={evidence}>
+      {evidenceTurn !== undefined && <Button variant="ghost" size="sm" onClick={() => { setEvidenceTurn(undefined); select(null); }}>
+        Return to latest evidence
+      </Button>}
       <EvidencePanel source={source} sources={sources} select={select} />
       <div className="evidence-tip"><ArrowDown size={16} /><p>Source numbers in an answer open the passage that was retrieved.</p></div>
     </div>
