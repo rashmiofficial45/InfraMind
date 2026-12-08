@@ -29,11 +29,16 @@ incidentRoutes.post('/', allow('admin', 'operator'), async (req, res) => {
 });
 incidentRoutes.patch('/:id', allow('admin', 'operator'), async (req, res) => {
   const id = parse(objectId, req.params.id);
-  const data = parse(input.pick({ status: true, resolution: true }), req.body);
-  ensureResolution(data.status, data.resolution);
-  const result = await Incident.findByIdAndUpdate(id, {
-    $set: data, $unset: { embedding: '', embeddingModel: '' },
+  const changes = parse(z.object({
+    status: z.enum(incidentStatuses).optional(),
+    resolution: z.string().trim().max(5000).optional(),
+  }).refine(value => value.status !== undefined || value.resolution !== undefined, 'Provide a status or resolution.'), req.body);
+  const current = await Incident.findById(id).select('status resolution updatedAt').lean();
+  if (!current) throw new HttpError(404, 'Incident not found.');
+  ensureResolution(changes.status ?? current.status, changes.resolution ?? current.resolution ?? '');
+  const result = await Incident.findOneAndUpdate({ _id: id, updatedAt: current.updatedAt }, {
+    $set: changes, $unset: { embedding: '', embeddingModel: '' },
   }, { new: true }).select(incidentFields).lean();
-  if (!result) throw new HttpError(404, 'Incident not found.');
+  if (!result) throw new HttpError(409, 'The incident changed. Refresh it and try again.');
   res.json(result);
 });
