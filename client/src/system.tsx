@@ -23,7 +23,7 @@ export function Playground() {
   const [strategy, setStrategy] = useState<Strategy>('hybrid');
   const [corpus, setCorpus] = useState('all');
   const [query, setQuery] = useState('');
-  const [search, setSearch] = useState<SearchResult | null>(null);
+  const [search, setSearch] = useState<(SearchResult & { query: string; strategy: Strategy; corpus: string }) | null>(null);
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [source, setSource] = useState<Evidence | null>(null);
   const [error, setError] = useState('');
@@ -32,7 +32,7 @@ export function Playground() {
   async function retrieve(event: FormEvent) {
     event.preventDefault();
     setWorking('search'); setError(''); setSource(null); setSearch(null);
-    try { setSearch(await api('/retrieve', json({ strategy, corpus, query }))); }
+    try { setSearch({ ...await api<SearchResult>('/retrieve', json({ strategy, corpus, query })), strategy, corpus, query }); }
     catch (error) { setError(describeError(error)); }
     finally { setWorking(''); }
   }
@@ -60,7 +60,7 @@ export function Playground() {
           </div>
           <Button type="submit" disabled={Boolean(working) || !query.trim()}><Search /> {working === 'search' ? 'Searching…' : 'Run search'}</Button>
         </form>
-        {search && <p role="status" className="muted">{search.sources.length} {search.sources.length === 1 ? 'match' : 'matches'} · {search.elapsedMs} ms</p>}
+        {search && <p role="status" className="muted">{search.sources.length} {search.sources.length === 1 ? 'match' : 'matches'} · {search.elapsedMs} ms for “{search.query}” · {search.strategy} · {search.corpus}</p>}
       </Panel>
       <EvidencePanel source={source} sources={search?.sources ?? []} select={setSource} />
       <Panel title="Synthetic retrieval evaluation" className="span-grid"
@@ -87,13 +87,18 @@ interface Metrics {
   completed: number;
   p50: number | null;
   p95: number | null;
-  rows: { _id: string; kind: string; outcome: string; latencyMs: number; retrievalMs?: number; tokens?: number; tokensPerSecond?: number; createdAt: string }[];
+  rows: { _id: string; kind: string; outcome: string; latencyMs: number; retrievalMs?: number; embeddingMs?: number; queueMs?: number;
+    firstResponseMs?: number; firstTokenMs?: number; modelLoadMs?: number; promptEvalMs?: number; generationMs?: number;
+    tokens?: number; promptTokens?: number; tokensPerSecond?: number; createdAt: string; parsingMs?: number; stage?: string;
+    errorCode?: string; requestId?: string }[];
 }
+
+const duration = (ms?: number) => ms === undefined ? '—' : `${Math.round(ms).toLocaleString()} ms`;
 
 export function Observability({ health }: { health: Health | null }) {
   const metrics = useData<Metrics>('/observability');
   const counts = [
-    { name: 'Completed requests', value: metrics.data?.completed },
+    { name: 'Completed chats', value: metrics.data?.completed },
     { name: 'Median request latency', value: metrics.data?.p50, unit: 'ms' },
     { name: 'P95 request latency', value: metrics.data?.p95, unit: 'ms' },
   ];
@@ -106,11 +111,13 @@ export function Observability({ health }: { health: Health | null }) {
       action={<Button variant="outline" size="sm" onClick={metrics.refresh}>Refresh</Button>}>
       <div className="observation-header"><ModelPill health={health} /><span className="badge">{health?.busy ? 'AI operation running' : health ? 'Runtime idle' : 'Checking runtime'}</span></div>
       {metrics.data?.rows.length ? <div className="table-scroll" role="region" aria-label="AI operation results" tabIndex={0}>
-        <table><thead><tr><th>Recorded</th><th>Operation</th><th>Outcome</th><th>Total</th><th>Retrieval</th><th>Tokens</th><th>Tokens/s</th></tr></thead>
+        <table><thead><tr><th>Recorded</th><th>Operation</th><th>Outcome</th><th>Stage</th><th>Total</th><th>Queue</th><th>Parse</th><th>Embedding</th><th>Retrieve</th><th>Load</th><th>Prompt</th><th>Generate</th><th>First model token</th><th>First visible text</th><th>Prompt tokens</th><th>Output tokens</th><th>Tokens/s</th><th>Request ID</th></tr></thead>
           <tbody>{metrics.data.rows.map(row => <tr key={row._id}><td>{prettyDate(row.createdAt)}</td><td>{row.kind}</td>
-            <td><span className="badge">{row.outcome}</span></td><td>{row.latencyMs} ms</td>
-            <td>{row.retrievalMs == null ? '—' : `${row.retrievalMs} ms`}</td><td>{row.tokens ?? '—'}</td>
-            <td>{row.tokensPerSecond?.toFixed(1) ?? '—'}</td></tr>)}</tbody></table>
+            <td><span className="badge">{row.outcome}</span></td><td>{row.stage ?? '—'}{row.errorCode && <><br /><small>{row.errorCode}</small></>}</td><td>{row.latencyMs} ms</td>
+            <td>{duration(row.queueMs)}</td><td>{duration(row.parsingMs)}</td><td>{duration(row.embeddingMs)}</td><td>{duration(row.retrievalMs)}</td>
+            <td>{duration(row.modelLoadMs)}</td><td>{duration(row.promptEvalMs)}</td><td>{duration(row.generationMs)}</td>
+            <td>{duration(row.firstTokenMs)}</td><td>{duration(row.firstResponseMs)}</td><td>{row.promptTokens ?? '—'}</td><td>{row.tokens ?? '—'}</td>
+            <td>{row.tokensPerSecond?.toFixed(1) ?? '—'}</td><td>{row.requestId ? <code>{row.requestId}</code> : '—'}</td></tr>)}</tbody></table>
       </div> : <Empty title={metrics.data ? 'No recorded requests' : 'Loading AI operations'} icon={<Activity size={22} />}>
         {metrics.data && 'Send a question in Copilot to record your first request.'}
       </Empty>}

@@ -3,6 +3,12 @@ import { incidentStatuses, priorities, roles } from '../shared/contracts.js';
 
 const objectId = Schema.Types.ObjectId;
 
+const reindexSchema = new Schema({
+  revision: { type: String, required: true },
+  total: { type: Number, required: true },
+  completed: { type: Number, required: true },
+}, { _id: false });
+
 const docSchema = new Schema({
   title: { type: String, required: true },
   parts: { type: Number, required: true },
@@ -10,18 +16,33 @@ const docSchema = new Schema({
   embeddingModel: { type: String, required: true },
   visibility: { type: String, enum: ['workspace', 'admin'], default: 'workspace' },
   sampleKey: String,
+  sourceKind: { type: String, enum: ['text', 'pdf'] },
+  sourceBytes: { type: Buffer, select: false },
+  sourceDigest: { type: String, select: false },
+  indexVersion: Number,
+  activeRevision: String,
+  reindex: reindexSchema,
+  reindexFailed: Boolean,
+  pages: Number,
+  ocrPages: Number,
+  ocrEnabled: Boolean,
+  unindexedPages: { type: [Number], default: undefined },
 }, { timestamps: true });
 docSchema.index({ sampleKey: 1, embeddingModel: 1, visibility: 1 }, { unique: true, partialFilterExpression: { sampleKey: { $exists: true } } });
+docSchema.index({ sourceDigest: 1, visibility: 1 }, { unique: true, partialFilterExpression: { sourceDigest: { $type: 'string' } } });
 docSchema.index({ status: 1, embeddingModel: 1 });
 
 const chunkSchema = new Schema({
   documentId: { type: objectId, required: true, index: true },
   title: { type: String, required: true },
   part: { type: Number, required: true },
+  page: Number,
+  revision: String,
   text: { type: String, required: true },
   embedding: { type: [Number], required: true },
   embeddingModel: { type: String, required: true },
 }, { timestamps: true });
+chunkSchema.index({ documentId: 1, revision: 1 });
 
 const incidentSchema = new Schema({
   title: { type: String, required: true },
@@ -47,15 +68,19 @@ const sessionSchema = new Schema({
 });
 
 const evidenceSchema = new Schema({
-  id: Number, recordId: String, kind: String, title: String, part: Number,
+  id: Number, recordId: String, kind: String, title: String, part: Number, page: Number, passageId: String,
   text: String, score: Number, semantic: Number, keyword: Number,
 }, { _id: false });
+
+const citationRangeSchema = new Schema({ start: Number, end: Number }, { _id: false });
+const citationSchema = new Schema({ sourceId: Number, at: Number, ranges: [citationRangeSchema] }, { _id: false });
 
 const turnSchema = new Schema({
   question: { type: String, required: true },
   answer: { type: String, required: true },
   sources: [evidenceSchema],
-  state: { type: String, required: true, enum: ['answered', 'insufficient'] },
+  citations: { type: [citationSchema], default: undefined },
+  state: { type: String, required: true, enum: ['answered', 'partial', 'abstained', 'insufficient'] },
 }, { _id: false });
 
 const conversationSchema = new Schema({
@@ -69,9 +94,24 @@ const operationSchema = new Schema({
   kind: { type: String, required: true },
   outcome: { type: String, required: true },
   latencyMs: { type: Number, required: true },
+  requestId: String,
+  stage: String,
+  errorCode: String,
+  parsingMs: Number,
   retrievalMs: Number,
+  embeddingMs: Number,
+  queueMs: Number,
+  firstResponseMs: Number,
+  firstTokenMs: Number,
+  modelLoadMs: Number,
+  promptEvalMs: Number,
+  generationMs: Number,
+  promptTokens: Number,
   tokens: Number,
   tokensPerSecond: Number,
+  chunkCount: Number,
+  sourceCount: Number,
+  citationCount: Number,
   createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 },
 });
 
