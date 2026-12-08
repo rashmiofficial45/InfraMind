@@ -11,3 +11,28 @@ playwright-report/
 test-results/
 
 .inframind-runtime/
+
+# Host-only recovery files, uploaded content and private keys.
+deploy/backups/
+deploy/optimization/
+/backups/
+/data/
+/uploads/
+.ssh/
+id_rsa
+id_ed25519
+id_ecdsa
+*.pem
+*.key
+*.p12
+*.pfx
+*.archive
+*.archive.gz
+*.dump
+*.bson
+*.wt
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
