@@ -23,6 +23,12 @@ export interface DocumentRecord {
   embeddingModel: string;
   visibility?: Visibility;
   createdAt: string;
+  indexVersion?: number;
+  indexState?: 'current' | 'outdated' | 'unavailable' | 'reindexing' | 'failed';
+  indexProgress?: { completed: number; total: number };
+  pages?: number;
+  ocrPages?: number;
+  unindexedPages?: number[];
 }
 
 export interface Incident {
@@ -41,17 +47,26 @@ export interface Evidence {
   kind: 'document' | 'incident';
   title: string;
   part: number;
+  page?: number;
+  passageId?: string;
   text: string;
   score: number;
   semantic: number | null;
   keyword: number;
 }
 
+export interface Citation {
+  sourceId: number;
+  at: number;
+  ranges: { start: number; end: number }[];
+}
+
 export interface Turn {
   question: string;
   answer: string;
   sources: Evidence[];
-  state: 'answered' | 'insufficient';
+  citations?: Citation[];
+  state: 'answered' | 'partial' | 'abstained' | 'insufficient';
 }
 
 export interface Conversation {
