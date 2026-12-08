@@ -1,6 +1,6 @@
 # Private Oracle VPS deployment runbook
 
-The target is one VPS with two CPU cores, 12 GB RAM and 100 GB storage. The Compose stack supplies Node, MongoDB and Ollama and has no paid-service dependency. Deploy one replica of the application. The inference gate and document recovery process assume a single writer. API limits are per process and per peer IP. Behind a reverse proxy, requests currently share the proxy's rate-limit bucket.
+The target is one VPS with two CPU cores, 12 GB RAM and 100 GB storage. The Compose stack supplies Node, MongoDB and Ollama and has no paid-service dependency. Deploy one replica of the application. The inference gate and document recovery process assume a single writer. Signed-in throttles key by account in each process. Sign-in is throttled by the connecting peer. Behind a reverse proxy, sign-in requests share its bucket.
 
 Public deployment requires approval. This runbook describes an isolated preview and the separately approved HTTPS configuration.
 
@@ -9,16 +9,22 @@ Public deployment requires approval. This runbook describes an isolated preview 
 On the VPS, install Docker Engine and the Compose v2 plugin. Copy the source securely. From the project directory, copy `deploy/.env.example` to `deploy/.env` and set file mode 600. Generate distinct database passwords with `openssl rand -hex 24`. Use an independent administrator email and password and leave `PUBLIC_ORIGIN` empty for an SSH preview.
 
 ```sh
+chmod 644 deploy/init-mongo.js
 docker compose --env-file deploy/.env up -d --build
 docker compose --env-file deploy/.env exec ollama ollama pull qwen3.5:4b-q4_K_M
 docker compose --env-file deploy/.env exec ollama ollama pull qwen3-embedding:0.6b
 docker compose --env-file deploy/.env ps
 curl --fail http://127.0.0.1:3001/api/healthz
+curl --fail http://127.0.0.1:3001/api/readyz
 ```
 
 From your Mac, open `ssh -N -L 3001:127.0.0.1:3001 user@your-vps` and browse to [the local end of the tunnel](http://127.0.0.1:3001). If the port is in use on your Mac, set the first port in `-L` to another loopback port and browse there. Sign in and check model readiness in Settings. Load and query the synthetic data. Clear the bootstrap administrator password from `deploy/.env` once the account is verified, then recreate the app service to remove it from the container environment.
 
 MongoDB and Ollama have no published ports. The app is published on VPS loopback. MongoDB initializes distinct root and application accounts on a fresh volume. Changing database passwords in the environment file after initialization does not rotate the credentials stored in MongoDB. Preserve the volume and rotate those accounts explicitly when required.
+
+MongoDB runs its initialization script as a container user. The script must be readable inside the container and only reads credentials from the container environment. Keep the deployment environment file at mode 600.
+
+The default image indexes text PDFs. Choose `INFRAMIND_RUNTIME_TARGET=runtime-ocr` in `deploy/.env` to build the optional English OCR runtime with Poppler and Tesseract. For a local Node process, install `pdftoppm` and `tesseract` and set `PDF_OCR_ENABLED=1` before startup. OCR runs on up to four textless pages within the first 100 pages, with an 18-second per-page and 45-second per-document budget. The knowledge base reports unreadable pages. Review the retention rules for uploaded source bytes and restrict access to both MongoDB and its backups.
 
 ## Approved HTTPS access
 
@@ -30,7 +36,13 @@ Check a valid TLS certificate, a secure HTTP-only session cookie, administrator 
 
 - Back up the `inframind` database with `mongodump --archive --gzip` using an authorized backup account. Store encrypted copies off-host and verify a restore into an isolated database before relying on them. Retain the source version and model tags used with the dump. Sessions are included in a full archive, so clear restored sessions before opening a restored instance to users.
 - Model blobs reside in the `ollama-models` volume and can be re-downloaded. Keep regular free-space checks. Allow room for old and new images, both model blobs and backup files before updates.
-- Reverting the application requires rebuilding from the last working source revision. Run the same local checks after restart. Back up MongoDB before changing its major version or introducing schema migrations.
+- Back up the database before updating the application. Verify the restore and the release together in isolation. If reverting to a version that predates active revisions, restore the paired pre-change backup in an isolated database before switching traffic. Older retrieval code can read an unfinished replacement revision. Preserve the current database for recovery and carry over any post-upgrade writes separately.
 - Measure cold and warm time to first token, p50/p95 completion latency, RAM and CPU on the target VPS with the fixed synthetic workload. The observed Mac timings do not establish VPS capacity.
 
 [Ollama Docker guide](https://docs.ollama.com/docker) · [Caddy reverse proxy streaming](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming)
+
+## Verified release artifacts
+
+The GitHub Actions workflow builds the image after type checking and the MongoDB-backed tests. A successful push to `main` retains that image as a commit-addressed artifact for seven days. Installing the artifact on the VPS remains a separate approved action. Pull requests build the image without publishing a release artifact.
+
+For the two-core VPS, start with one Ollama worker and one resident model. The Compose environment exposes the chat context, output limit, queue depth, queue wait, inference timeout and retrieval Top K. Test allowing a second resident model only after tracking the real process RSS and host memory under repeated embedding-to-chat load. The setting is `OLLAMA_MAX_LOADED_MODELS`. Keep the default deployment loopback-bound and use the approved TLS proxy at the public edge.

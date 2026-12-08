@@ -22,9 +22,11 @@ npm run dev
 
 Open [the development workspace](http://127.0.0.1:5173). For the bundled production build, run `npm run build && npm start`, then open [the local application](http://127.0.0.1:3001). Set `PORT` in `.env` to change the API port. Vite reads the same port for its proxy.
 
+If sign-in reports that it cannot reach InfraMind, check `/api/healthz` on the app URL and confirm MongoDB is listening at `MONGODB_URI`. The API requires MongoDB to start. Ollama is separate and only needed for model-dependent operations. Keep local databases and model files in persistent storage so they are available after a restart.
+
 ## Demo walkthrough
 
-1. In **Knowledge base**, select **Load synthetic sample runbooks**. Add a text-based PDF, Markdown, TXT or pasted runbook if you want to demonstrate ingestion.
+1. In **Knowledge base**, select **Load synthetic sample runbooks**. To write your own, use the formatting toolbar under **Add a document** and switch to **Preview** to verify headings, lists and checklist states before indexing. You can also upload a text-based PDF, Markdown or TXT file.
 2. Open **Copilot** and ask how to investigate HTTP 502 errors. Click an inline citation to inspect the passage and its ranking signals. Reload and select the question under **Saved chats** to show persistence.
 3. In **Incidents**, create a synthetic incident, update its status with a resolution and select **Ask Copilot**. Search **Resolved incidents** in the playground to show how historical resolutions are retrieved.
 4. In **RAG playground**, compare keyword, semantic and hybrid ranking. Run the 30-case evaluation. **AI observability** shows the requests this instance measured during the demo.
@@ -36,11 +38,11 @@ Use synthetic incidents and public documents you may reuse. The workspace does n
 
 - **Single deployment.** Express modules handle accounts, documents, incidents, retrieval, conversations and metrics. MongoDB holds the records and embeddings. Existing document, chunk and incident collections remain readable. Access filtering happens before ranking. Accounts share a single workspace; each conversation belongs to one account.
 - **Bounded exact retrieval.** Ingestion stores 180-word chunks with 30-word overlap and the embedding model name. Searches read up to 5,000 eligible chunks and the 50 most recently updated resolved incidents. Keyword search works without Ollama. Semantic search uses cosine similarity, and hybrid uses an 80/20 semantic and keyword weighting. Changing embedding models requires re-indexing documents. Historical incident embeddings refresh as needed.
-- **Single in-flight inference.** The API rejects concurrent AI work with HTTP 429 while the slot is occupied. Ollama streams NDJSON to the API, which relays SSE to the client. Disconnects release the slot. The app saves a conversation turn after a completed answer or a deterministic no-evidence result. Startup removes unfinished document indexing and deletion records in the private single-instance deployment model.
-- **Inspectable citations.** The app maps numbered citations to retrieved passages and removes unsupported source numbers at completion. Passage relevance and whether a passage supports a claim still require review. The retrieval evaluation checks ranking and abstention against four seeded runbooks. It does not measure generation accuracy.
+- **Bounded inference.** A single Ollama worker admits requests through a FIFO queue with a capacity and wait deadline. Copilot validates the complete passage selection before streaming answer text. It records answered, partial and abstained turns and keeps cancellations and failures in operational metrics.
+- **Inspectable citations.** New citations open the exact attributed text and show the source page when available. A citation also includes a stable passage ID. Exact attribution gives reviewers a direct way to check relevance and whether a passage answers the question.
 - **Private access by default.** Session tokens are random and stored as hashes with expiry. Passwords are scrypt-hashed. Administrator, operator and viewer actions are enforced on the API. Administrator-only runbooks are filtered from other roles. The browser sends credentials by an HTTP-only same-site cookie. An HTTPS deployment requires an exact `PUBLIC_ORIGIN` and enables secure cookies.
 
-PDF ingestion handles text-based files up to 5 MB and 100 pages. OCR and page-level citations are future work. Request metrics contain outcomes and timings, without question or answer text, and expire after 30 days. Initial quality, evaluation and resource measurements should always be attributed to the corpus and machine that produced them.
+PDF ingestion handles files up to 5 MB and 100 pages. InfraMind preserves recognizable tables, lists, checkboxes and monospaced code as Markdown. With optional local OCR, it can process up to four English pages lacking usable text. The knowledge base reports skipped pages and offers re-indexing when it detects an older index with an available original. Legacy records without retained originals require a fresh upload. Request metrics include outcomes, stage timings and token counts and expire after 30 days.
 
 ## Verification
 
@@ -57,3 +59,9 @@ The integration test creates and removes a uniquely named disposable database on
 - [Oracle VPS deployment runbook](docs/DEPLOYMENT.md)
 - [Remaining roadmap](docs/ROADMAP.md)
 - [Ollama API streaming](https://docs.ollama.com/api/streaming) and [embeddings](https://docs.ollama.com/api/embed)
+
+## Reliability lab
+
+`npm run eval` compares keyword, semantic and hybrid ranking against 106 synthetic cases. It requires the configured local embedding model and writes JSON to `/tmp/inframind-evaluation.json` by default. To measure model output, pass exact case IDs via `EVAL_GENERATION_IDS`. Use the [benchmark guide](docs/RELIABILITY.md) for reproducible comparisons, scoring limitations and the distinction between provider token timing and the first answer shown to a user. See the [architecture and data model](docs/ARCHITECTURE.md) for the API, indexes and workspace design.
+
+The separate production lab indexes the sources from a frozen 113-case corpus in a disposable database and scores retrieval and generation independently. See the [independent corpus and execution commands](evaluation/independent/README.md).
