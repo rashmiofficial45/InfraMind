@@ -13,6 +13,7 @@ import { Document, Incident } from './models.js';
 import { observabilityRoutes } from './observability.js';
 import { Ollama } from './ollama.js';
 import { Retrieval } from './retrieval.js';
+import { currentRequestId, identifyRequest, logEvent } from './request-context.js';
 import { conversationRoutes, workflowRoutes } from './workflows.js';
 
 export function createApp(config: Config) {
@@ -22,13 +23,16 @@ export function createApp(config: Config) {
   const dist = resolve('dist');
 
   app.disable('x-powered-by');
+  app.use(identifyRequest);
   app.use((_req, res, next) => {
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     });
+    if (config.publicOrigin) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
 
@@ -40,8 +44,9 @@ export function createApp(config: Config) {
       ? origin === config.publicOrigin
       : Boolean(origin && origin === `http://${req.get('host')}`
         && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin));
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && origin && !permitted) {
-      throw new HttpError(403, 'This request origin is not allowed.');
+    const writes = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+    if (writes && (origin ? !permitted : req.get('sec-fetch-site') === 'cross-site')) {
+      throw new HttpError(403, 'This request origin is not allowed.', 'ORIGIN_DENIED');
     }
     next();
   });
@@ -49,6 +54,12 @@ export function createApp(config: Config) {
   api.get('/healthz', (_req, res) => {
     const ready = mongoose.connection.readyState === 1;
     res.status(ready ? 200 : 503).json({ ready });
+  });
+  api.get('/readyz', async (_req, res) => {
+    const database = mongoose.connection.readyState === 1;
+    const health = database ? await ai.health() : null;
+    const models = Boolean(health?.chatReady && health.embeddingReady);
+    res.status(database && models ? 200 : 503).json({ ready: database && models, database, models });
   });
   api.use('/auth', authRoutes(Boolean(config.publicOrigin)));
   api.use(requireAccount);
@@ -74,7 +85,7 @@ export function createApp(config: Config) {
   api.use('/observability', observabilityRoutes);
   api.use('/admin', adminRoutes);
   api.use(workflowRoutes(ai, retrieval, config.embed));
-  api.use((_req, res) => { res.status(404).json({ error: 'Unknown API endpoint.' }); });
+  api.use((_req, res) => { res.status(404).json({ error: 'Unknown API endpoint.', code: 'NOT_FOUND', requestId: currentRequestId() }); });
   app.use('/api', api);
 
   if (existsSync(resolve(dist, 'index.html'))) {
@@ -82,22 +93,29 @@ export function createApp(config: Config) {
     app.get(/.*/, (_req, res) => { res.sendFile(resolve(dist, 'index.html')); });
   }
 
-  const errors: ErrorRequestHandler = (error, _req, res, next) => {
-    if (res.headersSent) return next(error);
+  const errors: ErrorRequestHandler = (error, _req, res, _next) => {
+    if (res.headersSent) {
+      logEvent('error', 'response_interrupted');
+      if (!res.destroyed && !res.writableEnded) res.destroy();
+      return;
+    }
+    function send(status: number, error: string, code: string) {
+      if (status >= 500) logEvent('error', 'api_failure', { status, code });
+      res.status(status).json({ error, code, requestId: currentRequestId() });
+    }
     if (error instanceof HttpError) {
-      res.status(error.status).json({ error: error.message });
+      send(error.status, error.message, error.code ?? 'REQUEST_REJECTED');
     } else if (error instanceof multer.MulterError) {
       const fileTooLarge = error.code === 'LIMIT_FILE_SIZE';
-      res.status(fileTooLarge ? 413 : 400).json({ error: fileTooLarge ? 'File exceeds 5 MB.' : 'Invalid multipart upload.' });
-    } else if (error.type === 'entity.too.large') {
-      res.status(413).json({ error: 'Request body is too large.' });
-    } else if (error.type === 'entity.parse.failed') {
-      res.status(400).json({ error: 'Invalid JSON.' });
-    } else if (error.code === 11000) {
-      res.status(409).json({ error: 'A matching record already exists.' });
+      send(fileTooLarge ? 413 : 400, fileTooLarge ? 'File exceeds 5 MB.' : 'Invalid multipart upload.', 'UPLOAD_REJECTED');
+    } else if (error?.type === 'entity.too.large') {
+      send(413, 'Request body is too large.', 'PAYLOAD_TOO_LARGE');
+    } else if (error?.type === 'entity.parse.failed') {
+      send(400, 'Invalid JSON.', 'INVALID_JSON');
+    } else if (error?.code === 11000) {
+      send(409, 'A matching record already exists.', 'DUPLICATE');
     } else {
-      console.error('Unexpected API failure:', error.name);
-      res.status(500).json({ error: 'Operation failed. Check the API logs.' });
+      send(500, 'Operation failed. Share the request ID with your administrator.', 'INTERNAL_ERROR');
     }
   };
   app.use(errors);
