@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {chunkText,cosine,rank,evidencePrompt} from './rag.js';
+import test from 'node:test';import assert from 'node:assert/strict';import {chunkRunbook,chunkText,cosine,rank,evidencePrompt} from './rag.js';
 test('chunk overlap and empty input',()=>{assert.deepEqual(chunkText('a b c d e',3,1),['a b c','c d e']);assert.deepEqual(chunkText(' '),[]);assert.throws(()=>chunkText('a',3,3));});
 test('cosine similarity and invalid dimensions',()=>{assert.equal(cosine([1,0],[1,0]),1);assert.equal(cosine([1,0],[0,1]),0);assert.equal(cosine([1],[1,2]),-1);});
 test('relevant evidence ranks first and unrelated evidence is omitted',()=>{const c=[{title:'Disk',text:'disk capacity',embedding:[0,1]},{title:'CPU',text:'cpu utilization',embedding:[1,0]}];assert.equal(rank('CPU utilization',[1,0],c)[0].title,'CPU');assert.equal(rank('CPU utilization',[1,0],c).length,1);});
@@ -14,4 +14,52 @@ test('weak semantic similarity and one generic term do not create evidence for a
     assert.deepEqual(rank('Where do I submit a vacation request?', [1, 0], evidence, 4, strategy), []);
   }
   assert.equal(rank('timestamp', [], evidence, 4, 'keyword').length, 1);
+});
+
+test('unbroken machine-generated log records cannot create unbounded passages', () => {
+  const chunks = chunkText('x'.repeat(30_000));
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(chunk => chunk.length <= 1600));
+});
+
+test('runbook chunks keep native Markdown headings, lists, tables, and indentation', () => {
+  const text = [
+    '# Proxy runbook', '## Checks', '', '- Review logs', '  - Inspect the latest request', '',
+    '- [ ] Record the timestamp', '- [x] Confirm the upstream', '', '1. Check the routes', '2. Escalate', '',
+    '| Symptom | Action |', '| --- | --- |', '| 502 | Check upstream |', '', '```sh', '  check proxy', '```',
+  ].join('\n');
+  assert.deepEqual(chunkRunbook(text.replaceAll('\n', '\r\n')), [text]);
+  assert.deepEqual(chunkRunbook('  '), []);
+  assert.deepEqual(chunkRunbook('Simple text.'), chunkText('Simple text.'));
+});
+
+test('large checklists split between complete items within the passage budget', () => {
+  const items = Array.from({ length: 50 }, (_, index) => `- [ ] Check service ${index} and record the result.`);
+  const chunks = chunkRunbook(items.join('\n'));
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(chunk => chunk.length <= 1600 && chunk.split(/\s+/).length <= 180));
+  assert.deepEqual(chunks.join('\n').split('\n'), items);
+  assert.ok(chunkRunbook(`# Log\n\n${'🐛'.repeat(3000)}`).every(chunk => chunk.length <= 1600
+    && !/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/.test(chunk)));
+});
+
+test('each oversized comparison table and fenced command excerpt retains its Markdown wrapper', () => {
+  const header = '| Host | Action |\n| --- | --- |\n';
+  const rows = Array.from({ length: 60 }, (_, index) => `| ${index} | Check service logs and record the latest result |`);
+  const tables = chunkRunbook(header + rows.join('\n'));
+  assert.ok(tables.length > 1);
+  assert.ok(tables.every(table => table.startsWith(header) && table.length <= 1600));
+  assert.deepEqual(tables.flatMap(table => table.slice(header.length).split('\n')), rows);
+
+  const commands = Array.from({ length: 80 }, (_, index) => `  show service ${index} --format=json`);
+  const snippets = chunkRunbook(`\`\`\`sh\n${commands.join('\n')}\n\`\`\``);
+  assert.ok(snippets.length > 1);
+  assert.ok(snippets.every(snippet => snippet.startsWith('```sh\n') && snippet.endsWith('\n```') && snippet.length <= 1600));
+  assert.deepEqual(snippets.flatMap(snippet => snippet.split('\n').slice(1, -1)), commands);
+});
+
+test('a new section heading moves with its checklist when a previous section fills a chunk', () => {
+  const introduction = `# Previous section\n\n${'longword '.repeat(170).trim()}`;
+  const checklist = '## Next section\n\n- [ ] Review the service recovery steps and record what happened.';
+  assert.deepEqual(chunkRunbook(`${introduction}\n\n${checklist}`), [introduction, checklist]);
 });

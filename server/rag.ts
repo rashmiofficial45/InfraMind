@@ -1,24 +1,145 @@
 import type { Evidence, Strategy } from '../shared/contracts.js';
+import { fencedRunbookCode, runbookBlocks, runbookListItems, runbookTableRows } from './runbook-format.js';
 
 export interface Passage {
   recordId: string;
   kind: Evidence['kind'];
   title: string;
   part: number;
+  page?: number;
+  passageId?: string;
   text: string;
   embedding?: number[];
 }
 
-export function chunkText(text: string, size = 180, overlap = 30) {
+const passageCharacters = 1600;
+const passageWords = 180;
+
+export function chunkText(text: string, size = passageWords, overlap = 30) {
   if (!Number.isInteger(size) || size < 1 || !Number.isInteger(overlap) || overlap < 0 || overlap >= size) {
     throw new Error('Invalid chunk parameters');
   }
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  const words = text.trim().split(/\s+/).filter(Boolean).flatMap(word =>
+    word.length <= 256 ? [word] : word.match(/[\s\S]{1,256}/gu) ?? [],
+  );
   const chunks: string[] = [];
-  for (let start = 0; start < words.length; start += size - overlap) {
-    chunks.push(words.slice(start, start + size).join(' '));
-    if (start + size >= words.length) break;
+  for (let start = 0; start < words.length;) {
+    let end = start;
+    let characters = 0;
+    while (end < words.length && end < start + size && characters + words[end].length <= passageCharacters) {
+      characters += words[end++].length + 1;
+    }
+    chunks.push(words.slice(start, end).join(' '));
+    if (end >= words.length) break;
+    const effectiveOverlap = Math.min(overlap, Math.floor((end - start) / 2));
+    start = end - effectiveOverlap;
   }
+  return chunks;
+}
+
+function fitsPassage(text: string) {
+  return text.length <= passageCharacters && (text.match(/\S+/g)?.length ?? 0) <= passageWords;
+}
+
+function splitLongBlock(text: string, start: number, end: number, characters = passageCharacters, words = passageWords) {
+  const parts: { start: number; end: number }[] = [];
+  while (start < end) {
+    const window = text.slice(start, Math.min(start + characters + 1, end));
+    const extraWord = [...window.matchAll(/\S+/g)][words]?.index ?? window.length;
+    let length = Math.min(characters, extraWord);
+    if (start + length < end) {
+      const available = window.slice(0, length);
+      const newline = available.lastIndexOf('\n');
+      const whitespace = available.search(/\s\S*$/);
+      if (newline > 0) length = newline + 1;
+      else if (whitespace > 0) length = whitespace + 1;
+      else if (/[\uD800-\uDBFF]$/.test(available)) length--;
+    }
+    parts.push({ start, end: start + length });
+    start += length;
+  }
+  return parts;
+}
+
+type RunbookBlock = ReturnType<typeof runbookBlocks>[number];
+type RunbookSpan = { start: number; end: number; heading?: boolean; rendered?: string };
+
+function splitRunbookBlock(text: string, block: RunbookBlock): RunbookSpan[] {
+  const { start, end, node } = block;
+  const body = text.slice(start, end);
+  if (fitsPassage(body)) return [{ start, end, heading: node.type === 'heading' }];
+
+  if (node.type === 'table') {
+    const rows = runbookTableRows(text, node);
+    const header = rows.length ? text.slice(start, rows[0].start) : '';
+    if (header && rows.every(row => fitsPassage(header + text.slice(row.start, row.end)))) {
+      const tables: RunbookSpan[] = [];
+      let rowStart = rows[0].start;
+      let rowEnd = rowStart;
+      for (const row of rows) {
+        if (!fitsPassage(header + text.slice(rowStart, row.end))) {
+          tables.push({ start: rowStart, end: rowEnd, rendered: header + text.slice(rowStart, rowEnd) });
+          rowStart = row.start;
+        }
+        rowEnd = row.end;
+      }
+      return [...tables, { start: rowStart, end: rowEnd, rendered: header + text.slice(rowStart, rowEnd) }];
+    }
+  }
+
+  const code = node.type === 'code' ? fencedRunbookCode(body) : undefined;
+  if (code) {
+    const characters = passageCharacters - code.opening.length - code.fence.length - 2;
+    const words = passageWords - (code.opening.match(/\S+/g)?.length ?? 0) - 1;
+    if (characters >= 2 && words > 0 && code.start < code.end) {
+      return splitLongBlock(body, code.start, code.end, characters, words).map(part => ({
+        start: start + part.start,
+        end: start + part.end,
+        rendered: `${code.opening}\n${body.slice(part.start, part.end).replace(/\n$/, '')}\n${code.fence}`,
+      }));
+    }
+  }
+
+  const items = node.type === 'list' ? runbookListItems(text, node) : [block];
+  return items.flatMap(item => fitsPassage(text.slice(item.start, item.end)) ? [item] : splitLongBlock(text, item.start, item.end));
+}
+
+export function chunkRunbook(input: string) {
+  const text = input.replace(/\r\n?/g, '\n');
+  const blocks = runbookBlocks(text);
+  if (blocks.length === 1 && blocks[0].node.type === 'paragraph'
+    && blocks[0].node.children.every(node => node.type === 'text') && !text.trim().includes('\n')) {
+    return chunkText(text);
+  }
+  const spans = blocks.flatMap(block => splitRunbookBlock(text, block));
+
+  const chunks: string[] = [];
+  let start: number | undefined;
+  let end = 0;
+  let sectionBoundary = 0;
+  for (let index = 0; index < spans.length; index++) {
+    const span = spans[index];
+    if (span.rendered) {
+      if (start !== undefined) chunks.push(text.slice(start, end));
+      chunks.push(span.rendered);
+      start = undefined;
+      continue;
+    }
+    // Keep a title or subtitle with the first block that it introduces when possible.
+    if (span.heading && sectionBoundary <= index) {
+      sectionBoundary = index;
+      while (spans[sectionBoundary].heading && spans[sectionBoundary + 1] && !spans[sectionBoundary + 1].rendered) sectionBoundary++;
+    }
+    const sectionEnd = spans[Math.max(index, sectionBoundary)].end;
+    const preferredEnd = fitsPassage(text.slice(span.start, sectionEnd)) ? sectionEnd : span.end;
+    if (start !== undefined && !fitsPassage(text.slice(start, preferredEnd))) {
+      chunks.push(text.slice(start, end));
+      start = undefined;
+    }
+    start ??= span.start;
+    end = span.end;
+  }
+  if (start !== undefined) chunks.push(text.slice(start, end));
   return chunks;
 }
 
@@ -46,10 +167,11 @@ const words = (text: string) => new Set(
   (text.toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) || []).filter(word => !stopWords.has(word)),
 );
 // Calibrated on the bundled synthetic runbooks for Qwen3 Embedding 0.6B.
-const semanticFloor = 0.5;
+export const defaultRelevance = { semanticFloor: 0.5, keywordFloor: 0.3, lexicalRerank: 0 };
+export type Relevance = typeof defaultRelevance;
 
 export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding'>>(
-  query: string, vector: number[], chunks: T[], limit = 4, strategy: Strategy = 'hybrid',
+  query: string, vector: number[], chunks: T[], limit = 4, strategy: Strategy = 'hybrid', relevance = defaultRelevance,
 ) {
   const queryTerms = words(query);
   const results = [];
@@ -57,14 +179,14 @@ export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding'>>(
     const terms = words(chunk.text + ' ' + chunk.title);
     const matchedTerms = [...queryTerms].filter(term => terms.has(term)).length;
     const keyword = matchedTerms / Math.max(queryTerms.size, 1);
-    const keywordMatch = keyword >= 0.3 && matchedTerms >= Math.min(queryTerms.size, 2);
+    const keywordMatch = keyword >= relevance.keywordFloor && matchedTerms >= Math.min(queryTerms.size, 2);
     const semantic = strategy === 'keyword' ? null
       : validVector(chunk.embedding, vector.length) && validVector(vector) ? cosine(vector, chunk.embedding) : null;
     if (strategy !== 'keyword' && semantic === null) continue;
-    const semanticMatch = semantic !== null && semantic >= semanticFloor;
+    const semanticMatch = semantic !== null && semantic >= relevance.semanticFloor;
     const matches = { keyword: keywordMatch, semantic: semanticMatch, hybrid: keywordMatch || semanticMatch };
     if (!matches[strategy]) continue;
-    const scores = { keyword, semantic: semantic ?? 0, hybrid: (semantic ?? 0) * 0.8 + keyword * 0.2 };
+    const scores = { keyword, semantic: semantic ?? 0, hybrid: (semantic ?? 0) * (0.8 - relevance.lexicalRerank) + keyword * (0.2 + relevance.lexicalRerank) };
     const score = scores[strategy];
     results.push({ ...chunk, semantic, keyword, score });
   }
