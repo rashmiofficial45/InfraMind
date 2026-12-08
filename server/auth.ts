@@ -2,7 +2,7 @@ import { createHash, randomBytes, scrypt as derive, timingSafeEqual } from 'node
 import { promisify } from 'node:util';
 import { Router } from 'express';
 import type { Request, RequestHandler } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import type { Account, Role } from '../shared/contracts.js';
 import { HttpError, objectId, parse } from './config.js';
@@ -53,13 +53,17 @@ export function account(req: Request): Account {
   return req.account;
 }
 
-export const requireAccount: RequestHandler = async (req, _res, next) => {
+export async function authenticate(req: Request): Promise<Account> {
   const token = fromCookie(req);
   if (!token) throw new HttpError(401, 'Sign in to continue.');
   const session = await Session.findOne({ digest: digest(token), expiresAt: { $gt: new Date() } }).lean();
   const user = session && await User.findOne({ _id: session.userId, disabled: { $ne: true } }).select('email role').lean();
   if (!user) throw new HttpError(401, 'Your session expired. Sign in to continue.');
-  req.account = { _id: user._id.toString(), email: user.email, role: user.role };
+  return { _id: user._id.toString(), email: user.email, role: user.role };
+}
+
+export const requireAccount: RequestHandler = async (req, _res, next) => {
+  req.account = await authenticate(req);
   next();
 };
 
@@ -70,6 +74,7 @@ export const allow = (...roles: Role[]): RequestHandler => (req, _res, next) => 
 
 export const throttle = (limit: number, message: string, windowMs = 60_000) => rateLimit({
   limit, windowMs, standardHeaders: 'draft-8', legacyHeaders: false,
+  keyGenerator: req => req.account ? `account:${req.account._id}` : ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? 'unknown'),
   message: { error: message }, validate: { xForwardedForHeader: false },
 });
 
