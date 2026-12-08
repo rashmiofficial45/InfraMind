@@ -1,8 +1,24 @@
 import { HttpError } from './config.js';
 import type { Config } from './config.js';
+import { lineFormat, lineInstructions, responseFormat, selectionInstructions } from './grounding.js';
 import { evidenceInstructions, validVector } from './rag.js';
 
-const timeout = 180_000;
+const ms = (nanoseconds: unknown) => typeof nanoseconds === 'number' && Number.isFinite(nanoseconds)
+  ? nanoseconds / 1e6 : undefined;
+
+export interface GenerationMetrics {
+  promptTokens?: number;
+  tokens?: number;
+  tokensPerSecond?: number;
+  modelLoadMs?: number;
+  promptEvalMs?: number;
+  generationMs?: number;
+  firstTokenMs?: number;
+}
+
+interface Waiter {
+  admit: () => void;
+}
 
 export async function* readNdjson(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
@@ -32,16 +48,45 @@ export async function* readNdjson(body: ReadableStream<Uint8Array>) {
 
 export class Ollama {
   private active = false;
+  private readonly waiters: Waiter[] = [];
 
   constructor(private config: Config) {}
 
   get busy() { return this.active; }
 
-  async exclusive<T>(run: () => Promise<T>) {
-    if (this.active) throw new HttpError(429, 'AI is busy. Try again after the current operation.');
+  async exclusive<T>(run: () => Promise<T>, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (this.active) await this.wait(signal);
     this.active = true;
-    try { return await run(); }
-    finally { this.active = false; }
+    try {
+      signal?.throwIfAborted();
+      return await run();
+    } finally {
+      const next = this.waiters.shift();
+      if (next) next.admit();
+      else this.active = false;
+    }
+  }
+
+  private wait(signal?: AbortSignal) {
+    if (this.waiters.length >= this.config.queueLimit) throw new HttpError(429, 'AI queue is full. Try again shortly.', 'AI_QUEUE_FULL');
+    return new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      };
+      const cancel = (reason: unknown) => {
+        const i = this.waiters.indexOf(waiter);
+        if (i !== -1) this.waiters.splice(i, 1);
+        cleanup();
+        reject(reason);
+      };
+      const abort = () => cancel(signal?.reason);
+      const waiter: Waiter = { admit: () => { cleanup(); resolve(); } };
+      const timer = setTimeout(() => cancel(new HttpError(503, 'The AI queue wait timed out.', 'AI_QUEUE_TIMEOUT')), this.config.queueTimeoutMs);
+      signal?.addEventListener('abort', abort, { once: true });
+      this.waiters.push(waiter);
+    });
   }
 
   async health() {
@@ -58,56 +103,75 @@ export class Ollama {
     }
   }
 
-  private async post(path: string, body: object, signal?: AbortSignal) {
-    const deadline = AbortSignal.timeout(timeout);
+  private async post<T>(path: string, body: object, signal: AbortSignal | undefined, consume: (response: Response) => Promise<T>) {
+    const deadline = AbortSignal.timeout(this.config.aiTimeoutMs);
     const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    let response: Response;
     try {
-      const response = await fetch(this.config.ollama + path, {
+      response = await fetch(this.config.ollama + path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         signal: requestSignal,
       });
-      if (response.ok) return response;
-      await response.body?.cancel();
-      const message = response.status === 404 ? 'The configured Ollama model is missing.' : `Ollama returned HTTP ${response.status}.`;
-      throw new HttpError(503, message);
+    } catch {
+      if (signal?.aborted) throw signal.reason;
+      if (deadline.aborted) throw new HttpError(503, 'Ollama timed out.', 'OLLAMA_TIMEOUT');
+      throw new HttpError(503, 'Ollama is unavailable.', 'OLLAMA_UNAVAILABLE');
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      if (response.status === 404) throw new HttpError(503, 'The configured Ollama model is missing.', 'OLLAMA_MODEL_MISSING');
+      throw new HttpError(503, `Ollama returned HTTP ${response.status}.`, 'OLLAMA_HTTP_ERROR');
+    }
+    try {
+      return await consume(response);
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
+      if (deadline.aborted) throw new HttpError(503, 'Ollama timed out.', 'OLLAMA_TIMEOUT');
       if (error instanceof HttpError) throw error;
-      throw new HttpError(503, deadline.aborted ? 'Ollama timed out.' : 'Ollama is unavailable.');
+      throw new HttpError(502, 'Ollama did not return a complete, valid response.', 'OLLAMA_PROTOCOL');
     }
   }
 
   async embed(input: string[], signal?: AbortSignal) {
     const response = await this.post('/api/embed', {
-      model: this.config.embed, input, keep_alive: this.config.keepAlive,
-    }, signal);
-    const { embeddings } = await response.json() as { embeddings?: unknown[] };
+      model: this.config.embed, input, truncate: false, keep_alive: this.config.keepAlive,
+    }, signal, async response => await response.json() as { embeddings?: unknown[] } | null);
+    const embeddings = response?.embeddings;
     if (!Array.isArray(embeddings) || embeddings.length !== input.length
       || !validVector(embeddings[0]) || !embeddings.every(vector => validVector(vector, (embeddings[0] as number[]).length))) {
-      throw new HttpError(502, 'Ollama returned invalid embeddings.');
+      throw new HttpError(502, 'Ollama returned invalid embeddings.', 'OLLAMA_PROTOCOL');
     }
     return embeddings as number[][];
   }
 
-  async generate(prompt: string, onToken: (text: string) => Promise<void>, signal: AbortSignal) {
-    const response = await this.post('/api/chat', {
+  async generate(prompt: string, onToken: (text: string) => Promise<void>, signal: AbortSignal, extractive: boolean | 'lines' = false): Promise<GenerationMetrics> {
+    const start = performance.now();
+    let firstTokenMs: number | undefined;
+    return this.post('/api/chat', {
       model: this.config.chat, stream: true, think: false, keep_alive: this.config.keepAlive,
-      options: { num_ctx: 4096, num_predict: 500, temperature: 0.2 },
-      messages: [{ role: 'system', content: evidenceInstructions }, { role: 'user', content: prompt }],
-    }, signal);
-    if (!response.body) throw new HttpError(502, 'Ollama returned an empty response.');
-    for await (const frame of readNdjson(response.body)) {
-      if (frame.error) throw new HttpError(502, 'Ollama interrupted generation.');
-      if (typeof frame.message?.content === 'string' && frame.message.content) await onToken(frame.message.content);
-      if (frame.done === true) {
-        const tokens = Number.isFinite(frame.eval_count) && frame.eval_count >= 0 ? frame.eval_count : undefined;
-        const tokensPerSecond = tokens !== undefined && Number.isFinite(frame.eval_duration) && frame.eval_duration > 0
-          ? tokens / (frame.eval_duration / 1e9) : undefined;
-        return { tokens, tokensPerSecond };
+      options: { num_ctx: this.config.context, num_predict: this.config.maxTokens, temperature: 0 },
+      ...(extractive ? { format: extractive === 'lines' ? lineFormat : responseFormat } : {}),
+      messages: [{ role: 'system', content: extractive === 'lines' ? lineInstructions : extractive ? selectionInstructions : evidenceInstructions }, { role: 'user', content: prompt }],
+    }, signal, async response => {
+      if (!response.body) throw new HttpError(502, 'Ollama returned an empty response.', 'OLLAMA_PROTOCOL');
+      for await (const frame of readNdjson(response.body)) {
+        if (frame.error) throw new HttpError(502, 'Ollama interrupted generation.', 'OLLAMA_PROTOCOL');
+        if (typeof frame.message?.content === 'string' && frame.message.content) {
+          firstTokenMs ??= performance.now() - start;
+          await onToken(frame.message.content);
+        }
+        if (frame.done === true) {
+          const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+          const tokens = count(frame.eval_count);
+          const tokensPerSecond = tokens !== undefined && Number.isFinite(frame.eval_duration) && frame.eval_duration > 0
+            ? tokens / (frame.eval_duration / 1e9) : undefined;
+          return { promptTokens: count(frame.prompt_eval_count), tokens, tokensPerSecond, firstTokenMs,
+            modelLoadMs: ms(frame.load_duration), promptEvalMs: ms(frame.prompt_eval_duration), generationMs: ms(frame.eval_duration) };
+        }
       }
-    }
-    throw new HttpError(502, 'Ollama closed the stream before generation finished.');
+      throw new HttpError(502, 'Ollama closed the stream before generation finished.', 'OLLAMA_PROTOCOL');
+    });
   }
 }

@@ -30,8 +30,31 @@ test('an incomplete Ollama stream rejects generation without a terminal done fra
   await assert.rejects(ollama.generate('', async () => {}, new AbortController().signal), /before generation finished/);
 });
 
+test('the inference deadline applies after upstream headers have arrived', async t => {
+  t.mock.method(globalThis, 'fetch', async (_url, options: RequestInit) => new Response(new ReadableStream({
+    start(controller) {
+      options.signal?.addEventListener('abort', () => controller.error(options.signal?.reason), { once: true });
+    },
+  })));
+  const ollama = new Ollama(readConfig({ AI_TIMEOUT_MS: '1000' }));
+  const keepTestAlive = setTimeout(() => {}, 2000);
+  try {
+    await assert.rejects(ollama.generate('', async () => {}, new AbortController().signal),
+      { status: 503, code: 'OLLAMA_TIMEOUT' });
+  } finally {
+    clearTimeout(keepTestAlive);
+  }
+});
+
+test('Ollama usage includes prompt and generated tokens when provided', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"done":true,"prompt_eval_count":23,"eval_count":4}\n'));
+  const result = await new Ollama(readConfig({})).generate('', async () => {}, new AbortController().signal);
+  assert.equal(result.promptTokens, 23);
+  assert.equal(result.tokens, 4);
+});
+
 test('the inference slot is released after failure', async () => {
-  const ollama = new Ollama(readConfig({}));
+  const ollama = new Ollama(readConfig({ AI_QUEUE_LIMIT: '0' }));
   await assert.rejects(ollama.exclusive(async () => {
     assert.equal(ollama.busy, true);
     await assert.rejects(ollama.exclusive(async () => {}), { status: 429 });
@@ -39,4 +62,20 @@ test('the inference slot is released after failure', async () => {
   }), /interrupted/);
   assert.equal(ollama.busy, false);
   assert.equal(await ollama.exclusive(async () => 42), 42);
+});
+
+test('the queue removes a cancelled waiter and admits the next waiter in order', async () => {
+  const ai = new Ollama(readConfig({ AI_QUEUE_LIMIT: '2' }));
+  let release!: () => void;
+  const blocker = ai.exclusive(() => new Promise<void>(resolve => { release = resolve; }));
+  const abort = new AbortController();
+  const discarded = ai.exclusive(async () => assert.fail('Cancelled work was started.'), abort.signal);
+  const completed = ai.exclusive(async () => 'next');
+  await assert.rejects(ai.exclusive(async () => {}), { status: 429 });
+  abort.abort();
+  await assert.rejects(discarded, { name: 'AbortError' });
+  release();
+  await blocker;
+  assert.equal(await completed, 'next');
+  assert.equal(ai.busy, false);
 });
