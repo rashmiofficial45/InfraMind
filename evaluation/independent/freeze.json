@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "frozenAt": "2026-12-08T17:07:39.944Z",
+  "stage": "authored and validated before retrieval or answer generation",
+  "documents": 19,
+  "cases": 113,
+  "sha256": {
+    "fixtures/cohort-columns.pdf": "869dbb032087930b7b8235e43780dbf0b810915ecd1c44d3512aa9e618381cb9",
+    "fixtures/fjord-scan.pdf": "115559d29386dbe4faae4fa3b433c356667bbd39effa55a2e8c2c57c2f7f74c5",
+    "fixtures/grant-ledger.pdf": "f3196d8fa19f23098b22acd96618c301e11273661a55ab435ab2e0100527af27",
+    "manifest.json": "6127b23a20e6e088d8f15ed65d302be474a51c7fd25dfff8493415059da0ce27"
+  }
+}
