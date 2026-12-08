@@ -2,6 +2,8 @@
 
 InfraMind AI is a private IT support workspace for investigating synthetic infrastructure incidents. It combines a React and TypeScript client, an Express and Mongoose API, and local Qwen inference through Ollama.
 
+The [v0.1.0 Oracle baseline](docs/releases/v0.1.0/README.md) records the private deployment, its recovery procedures, and the complete synthetic evaluation results.
+
 ## Run on a Mac
 
 Install Node.js 22+, MongoDB and Ollama. Start MongoDB on loopback. Start Ollama from the Mac app or with `ollama serve` in a separate terminal.

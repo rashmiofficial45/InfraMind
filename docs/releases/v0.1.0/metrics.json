@@ -1,0 +1,782 @@
+{
+  "baseline": {
+    "cases": 50,
+    "states": 47,
+    "grounded": [
+      38,
+      42
+    ],
+    "abstentions": [
+      8,
+      8
+    ],
+    "formats": [
+      14,
+      14
+    ],
+    "expected_source_markers": [
+      49,
+      49
+    ],
+    "valid_passage_ranges": [
+      0,
+      0
+    ],
+    "wall_all_ms": {
+      "n": 50,
+      "median": 37970.0,
+      "p95": 96097
+    },
+    "wall_answered_ms": {
+      "n": 39,
+      "median": 40050,
+      "p95": 105472
+    },
+    "visible_text_ms": {
+      "n": 47,
+      "median": 38120,
+      "p95": 96092
+    },
+    "warm_model_first_ms": {
+      "n": 37,
+      "median": 37059.55012500007,
+      "p95": 71693.83272199985
+    },
+    "cold_model_first_ms": {
+      "n": 3,
+      "median": 100675.12222000002,
+      "p95": 113849.63862699992
+    },
+    "modelLoadMs": {
+      "n": 40,
+      "median": 1.9110725,
+      "p95": 59918.613375
+    },
+    "promptTokens": {
+      "n": 40,
+      "median": 450.0,
+      "p95": 859
+    },
+    "promptEvalMs": {
+      "n": 40,
+      "median": 37176.956,
+      "p95": 71600.558
+    },
+    "embeddingMs": {
+      "n": 46,
+      "median": 97.67089100003068,
+      "p95": 260.81298599997535
+    },
+    "retrievalMs": {
+      "n": 47,
+      "median": 107.66235599998618,
+      "p95": 271.36393700004555
+    },
+    "generationMs": {
+      "n": 40,
+      "median": 2261.543,
+      "p95": 4791.139
+    },
+    "tokensPerSecond": {
+      "n": 40,
+      "median": 4.252894956359297,
+      "p95": 4.721731499412819
+    },
+    "mismatches": [
+      {
+        "id": "Q12",
+        "state": "failed",
+        "facts": [
+          "87 seconds"
+        ],
+        "sources": [
+          "db"
+        ],
+        "error": "Ollama returned HTTP 500."
+      },
+      {
+        "id": "Q30",
+        "state": "failed",
+        "facts": [
+          "row counts match",
+          "checksum"
+        ],
+        "sources": [
+          "backup"
+        ],
+        "error": "Ollama returned HTTP 500."
+      },
+      {
+        "id": "Q33",
+        "state": "answered",
+        "facts": [
+          "34 seconds"
+        ],
+        "sources": [
+          "db"
+        ],
+        "error": null
+      },
+      {
+        "id": "Q41",
+        "state": "failed",
+        "facts": [
+          "82 percent",
+          "11 minutes"
+        ],
+        "sources": [
+          "cache"
+        ],
+        "error": "Ollama returned HTTP 500."
+      }
+    ]
+  },
+  "baseline_matched_probe": {
+    "cases": 13,
+    "states": 12,
+    "grounded": [
+      11,
+      13
+    ],
+    "abstentions": [
+      0,
+      0
+    ],
+    "formats": [
+      0,
+      0
+    ],
+    "expected_source_markers": [
+      14,
+      14
+    ],
+    "valid_passage_ranges": [
+      0,
+      0
+    ],
+    "wall_all_ms": {
+      "n": 13,
+      "median": 36111,
+      "p95": 90602
+    },
+    "wall_answered_ms": {
+      "n": 12,
+      "median": 38080.5,
+      "p95": 90602
+    },
+    "visible_text_ms": {
+      "n": 12,
+      "median": 38076.0,
+      "p95": 90598
+    },
+    "warm_model_first_ms": {
+      "n": 12,
+      "median": 36166.30425249998,
+      "p95": 88849.005102
+    },
+    "cold_model_first_ms": null,
+    "modelLoadMs": {
+      "n": 12,
+      "median": 1.8735525,
+      "p95": 18.677284
+    },
+    "promptTokens": {
+      "n": 12,
+      "median": 494.0,
+      "p95": 1067
+    },
+    "promptEvalMs": {
+      "n": 12,
+      "median": 36126.757,
+      "p95": 88798.009
+    },
+    "embeddingMs": {
+      "n": 12,
+      "median": 95.65937549999944,
+      "p95": 579.0401279999642
+    },
+    "retrievalMs": {
+      "n": 12,
+      "median": 107.11481199998525,
+      "p95": 586.9732209999929
+    },
+    "generationMs": {
+      "n": 12,
+      "median": 1593.1145000000001,
+      "p95": 2599.268
+    },
+    "tokensPerSecond": {
+      "n": 12,
+      "median": 4.393916896452695,
+      "p95": 4.716821679770259
+    },
+    "mismatches": [
+      {
+        "id": "Q12",
+        "state": "failed",
+        "facts": [
+          "87 seconds"
+        ],
+        "sources": [
+          "db"
+        ],
+        "error": "Ollama returned HTTP 500."
+      },
+      {
+        "id": "Q33",
+        "state": "answered",
+        "facts": [
+          "34 seconds"
+        ],
+        "sources": [
+          "db"
+        ],
+        "error": null
+      }
+    ]
+  },
+  "cache_only_probe": {
+    "cases": 13,
+    "states": 13,
+    "grounded": [
+      12,
+      13
+    ],
+    "abstentions": [
+      0,
+      0
+    ],
+    "formats": [
+      0,
+      0
+    ],
+    "expected_source_markers": [
+      16,
+      16
+    ],
+    "valid_passage_ranges": [
+      0,
+      0
+    ],
+    "wall_all_ms": {
+      "n": 13,
+      "median": 39994,
+      "p95": 92258
+    },
+    "wall_answered_ms": {
+      "n": 13,
+      "median": 39994,
+      "p95": 92258
+    },
+    "visible_text_ms": {
+      "n": 13,
+      "median": 39989,
+      "p95": 92254
+    },
+    "warm_model_first_ms": {
+      "n": 12,
+      "median": 33573.403358499985,
+      "p95": 90231.746197
+    },
+    "cold_model_first_ms": {
+      "n": 1,
+      "median": 79531.855102,
+      "p95": 79531.855102
+    },
+    "modelLoadMs": {
+      "n": 13,
+      "median": 2.242855,
+      "p95": 40613.68947
+    },
+    "promptTokens": {
+      "n": 13,
+      "median": 514,
+      "p95": 1067
+    },
+    "promptEvalMs": {
+      "n": 13,
+      "median": 37817.679,
+      "p95": 90187.726
+    },
+    "embeddingMs": {
+      "n": 13,
+      "median": 98.31223099998897,
+      "p95": 277.01336099999025
+    },
+    "retrievalMs": {
+      "n": 13,
+      "median": 109.88245299999835,
+      "p95": 285.3121370000299
+    },
+    "generationMs": {
+      "n": 13,
+      "median": 1781.681,
+      "p95": 3106.503
+    },
+    "tokensPerSecond": {
+      "n": 13,
+      "median": 4.280537892391558,
+      "p95": 4.750289173853458
+    },
+    "mismatches": [
+      {
+        "id": "Q33",
+        "state": "answered",
+        "facts": [
+          "34 seconds"
+        ],
+        "sources": [
+          "db"
+        ],
+        "error": null
+      }
+    ]
+  },
+  "first_optimized": {
+    "cases": 50,
+    "states": 49,
+    "grounded": [
+      41,
+      42
+    ],
+    "abstentions": [
+      7,
+      8
+    ],
+    "formats": [
+      14,
+      14
+    ],
+    "expected_source_markers": [
+      60,
+      62
+    ],
+    "valid_passage_ranges": [
+      62,
+      62
+    ],
+    "wall_all_ms": {
+      "n": 50,
+      "median": 24300.5,
+      "p95": 59898
+    },
+    "wall_answered_ms": {
+      "n": 43,
+      "median": 25286,
+      "p95": 59898
+    },
+    "visible_text_ms": {
+      "n": 50,
+      "median": 24296.0,
+      "p95": 59894
+    },
+    "warm_model_first_ms": {
+      "n": 42,
+      "median": 23570.589593500015,
+      "p95": 52801.705902999995
+    },
+    "cold_model_first_ms": {
+      "n": 1,
+      "median": 71023.453102,
+      "p95": 71023.453102
+    },
+    "modelLoadMs": {
+      "n": 43,
+      "median": 2.352495,
+      "p95": 12.538284
+    },
+    "promptTokens": {
+      "n": 43,
+      "median": 358,
+      "p95": 644
+    },
+    "promptEvalMs": {
+      "n": 43,
+      "median": 23614.83,
+      "p95": 52759.999
+    },
+    "embeddingMs": {
+      "n": 49,
+      "median": 99.89447300002212,
+      "p95": 268.5381190000335
+    },
+    "retrievalMs": {
+      "n": 50,
+      "median": 107.6543234999699,
+      "p95": 278.6689460000489
+    },
+    "generationMs": {
+      "n": 43,
+      "median": 1449.563,
+      "p95": 2290.47
+    },
+    "tokensPerSecond": {
+      "n": 43,
+      "median": 4.498455905010605,
+      "p95": 4.859609919111793
+    },
+    "mismatches": [
+      {
+        "id": "Q27",
+        "state": "answered",
+        "facts": [
+          "Observability"
+        ],
+        "sources": [],
+        "error": null
+      },
+      {
+        "id": "Q43",
+        "state": "answered",
+        "facts": [],
+        "sources": [],
+        "error": null
+      }
+    ]
+  },
+  "optimized": {
+    "cases": 50,
+    "states": 50,
+    "grounded": [
+      42,
+      42
+    ],
+    "abstentions": [
+      8,
+      8
+    ],
+    "formats": [
+      14,
+      14
+    ],
+    "expected_source_markers": [
+      60,
+      61
+    ],
+    "valid_passage_ranges": [
+      61,
+      61
+    ],
+    "wall_all_ms": {
+      "n": 50,
+      "median": 21282.0,
+      "p95": 48862
+    },
+    "wall_answered_ms": {
+      "n": 42,
+      "median": 22534.5,
+      "p95": 48862
+    },
+    "visible_text_ms": {
+      "n": 50,
+      "median": 21278.5,
+      "p95": 48858
+    },
+    "warm_model_first_ms": {
+      "n": 42,
+      "median": 20690.044955999998,
+      "p95": 45568.59282000002
+    },
+    "cold_model_first_ms": null,
+    "modelLoadMs": {
+      "n": 42,
+      "median": 2.3238955,
+      "p95": 6.877527
+    },
+    "promptTokens": {
+      "n": 42,
+      "median": 350.0,
+      "p95": 644
+    },
+    "promptEvalMs": {
+      "n": 42,
+      "median": 20640.8975,
+      "p95": 45498.977
+    },
+    "embeddingMs": {
+      "n": 49,
+      "median": 101.76716599997599,
+      "p95": 632.6618330000201
+    },
+    "retrievalMs": {
+      "n": 50,
+      "median": 111.38799250000739,
+      "p95": 642.606901000021
+    },
+    "generationMs": {
+      "n": 42,
+      "median": 1475.94,
+      "p95": 2342.669
+    },
+    "tokensPerSecond": {
+      "n": 42,
+      "median": 4.4873943910433125,
+      "p95": 4.783960337779493
+    },
+    "mismatches": []
+  },
+  "paired_grounded_answers": {
+    "baseline": {
+      "n": 38,
+      "median": 39367.0,
+      "p95": 105472
+    },
+    "optimized": {
+      "n": 38,
+      "median": 22494.0,
+      "p95": 59158
+    }
+  },
+  "paired_warm_answers_excluding_full_prompt_cache_hits": {
+    "baseline": {
+      "n": 34,
+      "median": 38242.0,
+      "p95": 74116
+    },
+    "optimized": {
+      "n": 34,
+      "median": 23048.0,
+      "p95": 59158
+    }
+  },
+  "optimized_matched_probe": {
+    "cases": 13,
+    "states": 13,
+    "grounded": [
+      13,
+      13
+    ],
+    "abstentions": [
+      0,
+      0
+    ],
+    "formats": [
+      0,
+      0
+    ],
+    "expected_source_markers": [
+      19,
+      19
+    ],
+    "valid_passage_ranges": [
+      19,
+      19
+    ],
+    "wall_all_ms": {
+      "n": 13,
+      "median": 21160,
+      "p95": 75480
+    },
+    "wall_answered_ms": {
+      "n": 13,
+      "median": 21160,
+      "p95": 75480
+    },
+    "visible_text_ms": {
+      "n": 13,
+      "median": 21156,
+      "p95": 75476
+    },
+    "warm_model_first_ms": {
+      "n": 13,
+      "median": 19747.845306000032,
+      "p95": 74047.41225000001
+    },
+    "cold_model_first_ms": null,
+    "modelLoadMs": {
+      "n": 13,
+      "median": 2.645938,
+      "p95": 19.940776
+    },
+    "promptTokens": {
+      "n": 13,
+      "median": 390,
+      "p95": 983
+    },
+    "promptEvalMs": {
+      "n": 13,
+      "median": 19701.239,
+      "p95": 74007.957
+    },
+    "embeddingMs": {
+      "n": 13,
+      "median": 98.10565599999973,
+      "p95": 321.0347629999742
+    },
+    "retrievalMs": {
+      "n": 13,
+      "median": 108.45601800002623,
+      "p95": 331.379431999987
+    },
+    "generationMs": {
+      "n": 13,
+      "median": 1648.627,
+      "p95": 2342.669
+    },
+    "tokensPerSecond": {
+      "n": 13,
+      "median": 4.5196259105633825,
+      "p95": 4.6953537127335645
+    },
+    "mismatches": []
+  },
+  "unseen": {
+    "cases": 6,
+    "states": 6,
+    "grounded": [
+      3,
+      3
+    ],
+    "abstentions": [
+      2,
+      2
+    ],
+    "formats": [
+      0,
+      0
+    ],
+    "expected_source_markers": [
+      5,
+      5
+    ],
+    "valid_passage_ranges": [
+      5,
+      5
+    ],
+    "wall_all_ms": {
+      "n": 6,
+      "median": 13116.5,
+      "p95": 57729
+    },
+    "wall_answered_ms": {
+      "n": 3,
+      "median": 18067,
+      "p95": 57729
+    },
+    "visible_text_ms": {
+      "n": 6,
+      "median": 13111.0,
+      "p95": 57723
+    },
+    "warm_model_first_ms": {
+      "n": 4,
+      "median": 14417.433044500001,
+      "p95": 56238.342196
+    },
+    "cold_model_first_ms": null,
+    "modelLoadMs": {
+      "n": 4,
+      "median": 4.6377310000000005,
+      "p95": 7.683892
+    },
+    "promptTokens": {
+      "n": 4,
+      "median": 266.5,
+      "p95": 770
+    },
+    "promptEvalMs": {
+      "n": 4,
+      "median": 14363.538,
+      "p95": 56167.8
+    },
+    "embeddingMs": {
+      "n": 5,
+      "median": 250.810685000004,
+      "p95": 486.75591000000713
+    },
+    "retrievalMs": {
+      "n": 6,
+      "median": 198.0602304999993,
+      "p95": 546.0968279999797
+    },
+    "generationMs": {
+      "n": 4,
+      "median": 1280.7655,
+      "p95": 1787.449
+    },
+    "tokensPerSecond": {
+      "n": 4,
+      "median": 4.688059988765978,
+      "p95": 4.878786548209729
+    },
+    "mismatches": []
+  },
+  "resource_windows": {
+    "cache": {
+      "samples": 59,
+      "ollama_max_current_bytes": 6979149824,
+      "ollama_max_peak_bytes": 6979321856,
+      "ollama_max_anon_bytes": 6084395008,
+      "host_min_available_MiB": 4348.64453125,
+      "oom_kills_max": 0,
+      "ollama_cpu_pct": {
+        "n": 58,
+        "median": 146.445405,
+        "p95": 149.12482
+      },
+      "atlas_http_200": 59,
+      "atlas_http_seconds": {
+        "n": 59,
+        "median": 0.019488,
+        "p95": 0.053152
+      }
+    },
+    "first": {
+      "samples": 140,
+      "ollama_max_current_bytes": 6979280896,
+      "ollama_max_peak_bytes": 6979342336,
+      "ollama_max_anon_bytes": 6077517824,
+      "host_min_available_MiB": 4424.00390625,
+      "oom_kills_max": 0,
+      "ollama_cpu_pct": {
+        "n": 139,
+        "median": 146.65328,
+        "p95": 149.79393000000002
+      },
+      "atlas_http_200": 140,
+      "atlas_http_seconds": {
+        "n": 140,
+        "median": 0.0209495,
+        "p95": 0.033522
+      }
+    },
+    "final": {
+      "samples": 117,
+      "ollama_max_current_bytes": 6870888448,
+      "ollama_max_peak_bytes": 6979342336,
+      "ollama_max_anon_bytes": 6016565248,
+      "host_min_available_MiB": 4355.73828125,
+      "oom_kills_max": 0,
+      "ollama_cpu_pct": {
+        "n": 116,
+        "median": 146.579655,
+        "p95": 148.89515
+      },
+      "atlas_http_200": 117,
+      "atlas_http_seconds": {
+        "n": 117,
+        "median": 0.023253,
+        "p95": 0.037169
+      }
+    },
+    "unseen": {
+      "samples": 21,
+      "ollama_max_current_bytes": 6811099136,
+      "ollama_max_peak_bytes": 6979342336,
+      "ollama_max_anon_bytes": 5969760256,
+      "host_min_available_MiB": 4616.1953125,
+      "oom_kills_max": 0,
+      "ollama_cpu_pct": {
+        "n": 20,
+        "median": 146.2819,
+        "p95": 148.01325
+      },
+      "atlas_http_200": 21,
+      "atlas_http_seconds": {
+        "n": 21,
+        "median": 0.022333,
+        "p95": 0.035399
+      }
+    }
+  }
+}

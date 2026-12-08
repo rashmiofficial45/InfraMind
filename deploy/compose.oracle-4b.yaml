@@ -1,0 +1,21 @@
+services:
+  app:
+    mem_limit: 640m
+    environment:
+      CHAT_MODEL: qwen3.5:4b-q4_K_M
+      CHAT_CONTEXT: "4096"
+      CHAT_MAX_TOKENS: "256"
+      KEEP_ALIVE: 2m
+      AI_QUEUE_LIMIT: "1"
+      AI_QUEUE_TIMEOUT_MS: "120000"
+  mongo:
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+    mem_limit: 768m
+  ollama:
+    cpus: 1.5
+    mem_limit: 6656m
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "4096"
+      OLLAMA_MAX_LOADED_MODELS: "2"
+      OLLAMA_MAX_QUEUE: "4"
+      LLAMA_ARG_CACHE_RAM: "512"

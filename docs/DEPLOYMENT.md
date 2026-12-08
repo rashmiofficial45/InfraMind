@@ -46,3 +46,19 @@ Check a valid TLS certificate, a secure HTTP-only session cookie, administrator 
 The GitHub Actions workflow builds the image after type checking and the MongoDB-backed tests. A successful push to `main` retains that image as a commit-addressed artifact for seven days. Installing the artifact on the VPS remains a separate approved action. Pull requests build the image without publishing a release artifact.
 
 For the two-core VPS, start with one Ollama worker and one resident model. The Compose environment exposes the chat context, output limit, queue depth, queue wait, inference timeout and retrieval Top K. Test allowing a second resident model only after tracking the real process RSS and host memory under repeated embedding-to-chat load. The setting is `OLLAMA_MAX_LOADED_MODELS`. Keep the default deployment loopback-bound and use the approved TLS proxy at the public edge.
+
+## 4B profile for the shared Oracle host
+
+Use the [v0.1.0 Oracle baseline](releases/v0.1.0/README.md) to recover the approved deployment. It records the exact image, effective settings, and verified rollback prerequisites.
+
+Use `deploy/compose.oracle-4b.yaml` as a second Compose file to select `qwen3.5:4b-q4_K_M` with a 4,096-token context, 256-token output budget, 1.5 vCPU quota and 6.5 GiB Ollama memory cap. The profile keeps the chat and embedding runners resident for up to two idle minutes to avoid repeated cold loads. The bundled llama-server limits its retained prompt cache to 512 MiB per runner. This is separate from the active context and its KV buffers. Check the Ollama startup logs to confirm the cache limit after an image upgrade.
+
+InfraMind admits one active AI operation and one waiting operation. The waiter has two minutes to acquire the slot and additional waiting requests receive HTTP 429. Embedding, indexing, and generation use the same admission slot. The provider still uses one parallel request per model.
+
+```sh
+docker compose -p inframind -f compose.yaml -f deploy/compose.oracle-4b.yaml \
+  --env-file deploy/.env up -d --no-deps ollama app
+curl --fail http://127.0.0.1:3001/api/readyz
+```
+
+Back up the active override, the protected environment file, and the previous app image ID before applying an update. Preserve the Compose project name, volume identifiers, and both installed model tags. For the Oracle inference update, run `~/infra-mind-app/deploy/optimization/rollback.sh` on Oracle. It restores the previous 4B app image and profile, recreates only InfraMind's Ollama and app services, and checks readiness. The rollback uses the current MongoDB data and installed models.
