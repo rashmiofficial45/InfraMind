@@ -19,24 +19,40 @@ const tasks=[
   ['follow','When does it deploy? Previous topic: Maple owner.', ['Maple deploys on Mondays.', 'Oak deploys on Wednesdays.', 'Maple is owned by Cloud.'],[1]],
 ];
 const defaults=[4096,2,256,false];
-for(const [ctx,threads,cap,think,subset] of [
+for(const [ctx,threads,cap,think,subset,batch=512] of [
   [...defaults,tasks],[2048,2,256,false,tasks.slice(1,3)],
-  [4096,1,256,false,tasks.slice(1,3)],[4096,2,64,false,tasks.slice(1,3)],[4096,2,256,true,tasks.slice(1,3)]
+  [4096,1,256,false,tasks.slice(1,3)],[4096,2,64,false,tasks.slice(1,3)],[4096,2,256,true,tasks.slice(1,3)], [4096,2,256,false,tasks.slice(1,3),128]
 ]){
   for(const [i,[kind,question,lines,expected]] of subset.entries()){
     const start=performance.now();
     const r=await fetch(url,{method:'POST',signal:AbortSignal.timeout(200000),body:JSON.stringify({
       model,stream:false,think,keep_alive:'30m',format:lineFormat,
-      options:{num_ctx:ctx,num_thread:threads,num_predict:cap,temperature:0},
+      options:{num_batch:batch,num_ctx:ctx,num_thread:threads,num_predict:cap,temperature:0},
       messages:[{role:'system',content:lineInstructions},{role:'user',content:'Question: '+JSON.stringify(question)+'\nEvidence lines:\n'+lines.map((l,j)=>(j+1)+'. '+JSON.stringify(l)).join('\n')}]
     })});
     assert(r.ok);
     const b=await r.json();
     let ids;
     try{ids=JSON.parse(b.message.content).lines;}catch{}
-    console.log(JSON.stringify({kind,ctx,threads,cap,think,unloaded:i===0,correct:JSON.stringify(ids)===JSON.stringify(expected),
+    console.log(JSON.stringify({kind,ctx,threads,cap,think,batch,unloaded:i===0,correct:JSON.stringify(ids)===JSON.stringify(expected),
       ms:performance.now()-start,load:b.load_duration/1e6,prompt:b.prompt_eval_count,eval:b.prompt_eval_duration/1e6,
       tokens:b.eval_count,gen:b.eval_duration/1e6,stop:b.done_reason}));
+  }
+  if (subset === tasks) {
+    for (const [path,body] of [
+      ['embed',{model:'qwen3-embedding:0.6b',input:'What is the location of the archive?',keep_alive:'30m'}],
+      ['chat',{model,think:false,stream:false,format:lineFormat,options:{num_ctx:ctx,num_thread:threads,num_predict:cap,temperature:0},
+        messages:[{role:'system',content:lineInstructions},{role:'user',content:'Who owns the vault? 1. Mars owns it. 2. Venus owns the vault.'}]}]
+    ]) {
+      const start=performance.now();
+      const result=await fetch(url.replace('/chat','/'+path),{method:'POST',signal:AbortSignal.timeout(180000),body:JSON.stringify(body)});
+      assert(result.ok);
+      const b=await result.json();
+      const ps=await (await fetch(url.replace('/chat','/ps'))).json();
+      console.log(JSON.stringify({kind:'switch-'+path,ms:performance.now()-start,load:b.load_duration/1e6,resident:ps.models.map(m=>m.name)}));
+    }
+    const unload=await fetch(url,{method:'POST',body:JSON.stringify({model:'qwen3-embedding:0.6b',keep_alive:0,messages:[]})});
+    await unload.body.cancel();
   }
   const response=await fetch(url,{method:'POST',body:JSON.stringify({model,keep_alive:0,messages:[]})});
   assert(response.ok);

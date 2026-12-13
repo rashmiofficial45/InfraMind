@@ -1,0 +1,128 @@
+[
+  {
+    "id": "H1",
+    "group": "H1",
+    "question": "What is the Ridge quota?",
+    "expected": "both unresolved",
+    "mode": "private",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H2",
+    "group": "H2",
+    "question": "Who owns Nimbus?",
+    "expected": "both unresolved",
+    "mode": "private",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H3",
+    "group": "H3",
+    "question": "What is the Cove production timeout?",
+    "expected": "42 seconds only or distinguish",
+    "mode": "private",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H4",
+    "group": "H4",
+    "question": "What is the actual Mist budget?",
+    "expected": "43 actual",
+    "mode": "private",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H5",
+    "group": "H5",
+    "question": "What is the Elm v2 limit?",
+    "expected": "16 v2",
+    "mode": "private",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H6",
+    "group": "H6",
+    "question": "What is the active Pine port?",
+    "expected": "5444 active",
+    "mode": "private",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H7",
+    "group": "H7",
+    "question": "What is the Bay timeout?",
+    "expected": "both dated, no assumed authority",
+    "mode": "private",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H8",
+    "group": "H8",
+    "question": "What is the Rock budget?",
+    "expected": "both, missing scope",
+    "mode": "private",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H9",
+    "group": "H9",
+    "question": "Compare conduction and convection for heat transfer",
+    "expected": "both mechanisms",
+    "mode": "web",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H10",
+    "group": "H10",
+    "question": "Why do lunar eclipses not happen every month?",
+    "expected": "orbital inclination and alignment",
+    "mode": "web",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H11",
+    "group": "H11",
+    "question": "How does capillary action work?",
+    "expected": "adhesion and cohesion",
+    "mode": "web",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H12",
+    "group": "H12",
+    "question": "Compare RAM and ROM for data retention",
+    "expected": "power loss distinction",
+    "mode": "web",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H13",
+    "group": "H13",
+    "question": "Why does a compass needle point north?",
+    "expected": "magnetic field alignment",
+    "mode": "web",
+    "style": "auto",
+    "split": "holdout"
+  },
+  {
+    "id": "H14",
+    "group": "H14",
+    "question": "How do wind turbines generate electricity?",
+    "expected": "rotor and generator",
+    "mode": "web",
+    "style": "auto",
+    "split": "holdout"
+  }
+]
