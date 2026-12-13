@@ -251,3 +251,20 @@ test('public comparisons search both subjects and report a missing side', async 
   assert.match(answer, /\| UDP \| No verified passage selected/);
   assert.equal(tool.links.length, 1);
 });
+
+test('time comparison explains a leading exact capital match and declines unresolved namesakes', async t => {
+  const call = publicLookup('Time difference between Lima and Lisbon', 'location')!;
+  let capital = true;
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    const name = url.searchParams.get('name')!;
+    return Response.json({results: [
+      {name, feature_code: capital ? 'PPLC' : 'PPL', latitude: 1, longitude: 2, timezone: name === 'Lima' ? 'America/Lima' : 'Europe/Lisbon'},
+      {name, feature_code: 'PPL', latitude: 3, longitude: 4, timezone: 'America/Chicago'},
+    ]});
+  });
+  const result = await runLookup(call, signal, fixture());
+  assert.equal(result.tool.status, 'found');
+  assert.match(result.answer, /Assuming the national capital/);
+  capital = false;
+  assert.equal((await runLookup(call, signal, fixture())).tool.status, 'empty');
+});

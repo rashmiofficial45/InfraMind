@@ -6,7 +6,7 @@ import type { GenerationMetrics, Ollama } from './ollama.js';
 import { layoutAnswer, maxSelections, selectionGoal, type Presentation } from './answer-layout.js';
 
 const places = z.object({ results: z.array(z.object({
-  name: z.string().trim().min(1), admin1: z.string().optional(), admin2: z.string().optional(),
+  feature_code: z.string().optional(), name: z.string().trim().min(1), admin1: z.string().optional(), admin2: z.string().optional(),
   country: z.string().optional(), country_code: z.string().optional(),
   latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), timezone: z.string().optional(),
 })).optional() });
@@ -18,7 +18,7 @@ const brave = z.object({ web: z.object({ results: z.array(z.object({
 })) }).optional() });
 
 type Finding = ToolResult['links'][number] & { text: string };
-type Place = Finding & { coordinates: string; zone?: string };
+type Place = Finding & { coordinates: string; capital?: boolean; zone?: string };
 const agent = 'InfraMind/0.1 (https://inframind.rashmiranjanparija.in)';
 const plain = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"')
   .replace(/&#(?:39|x27);/g, "'").replace(/\s*\(\s*\)/g, '').replace(/\s+/g, ' ').trim();
@@ -80,7 +80,7 @@ async function location(query: string, signal: AbortSignal): Promise<Place[]> {
     if (seen.has(coordinates)) return [];
     seen.add(coordinates);
     return { title: name, url: 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lon + '#map=11/' + lat + '/' + lon,
-      coordinates, zone: place.timezone,
+      coordinates, zone: place.timezone, capital: place.feature_code === 'PPLC' && exact.includes(place),
       text: name + ' (' + coordinates + ')' + (place.timezone ? ' · ' + place.timezone : '') };
   });
 }
@@ -199,6 +199,11 @@ async function comparePlaces(call: PublicLookup, tool: ToolResult, signal: Abort
     if (result.status === 'fulfilled' && result.value.length) {
       const zones = new Set(result.value.filter(place => mentionsPlace(names[index], place.title)).map(place => place.zone));
       if (call.calculation && zones.size > 1) {
+        const capitals = result.value.filter(place => place.capital && place.zone);
+        if (capitals.length === 1 && capitals[0] === result.value[0]) {
+          details.push('Assuming the national capital, ' + literal(capitals[0].title) + '.');
+          return capitals;
+        }
         details.push(literal(names[index]) + ' matches places in multiple time zones. Add a region or country.');
         return [];
       }
@@ -213,7 +218,7 @@ async function comparePlaces(call: PublicLookup, tool: ToolResult, signal: Abort
   const body = matches.length ? placeAnswer(matches, presentation, 'Location comparison') : '';
   if (call.calculation && matches.length === 2) {
     const difference = timeDifference(matches, new Date());
-    if (difference) return { tool, modelUsed: undefined, metrics: undefined, requests: names.length, answer: difference + '\n\n' + body };
+    if (difference) return { tool, modelUsed: undefined, metrics: undefined, requests: names.length, answer: [difference, ...details, body].join('\n\n') };
     tool.status = 'partial';
     details.push('A verified time zone was unavailable for the calculation.');
   }
