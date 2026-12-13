@@ -1,5 +1,5 @@
 import { articleCache, mechanismLines, hasLabel, rankedPassages, safePassage, titleScore } from './research.js';
-import { definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered } from './web-plan.js';
+import { propertyLines, definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered } from './web-plan.js';
 import { z } from 'zod';
 import type { PublicLookup, ToolResult } from '../shared/lookup.js';
 import { offsetMinutes } from './calculation.js';
@@ -479,13 +479,10 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         });
       const pair = !key && !plan.cause && !plan.dimensions && plan.terms && definitions.every(Boolean) &&
         definitions[0]?.source !== definitions[1]?.source && definitionPair(plan.terms, definitions.map(d => d!.text));
-      const covered = !key && !plan.cause && plan.dimensions && /,|\band\b/i.test(plan.dimensions) &&
-        new Set(definitions.map(d=>d?.source)).size===sides.length && definitions.every((d,i)=>{
-        if (!d || !subjectMatch(sides[i].term,hits[d.source].title,d.text)) return false;
-        return dimensionsCovered(plan.dimensions!,lines.filter(l=>l.source===d.source).map(l=>l.text).join(' '));
-      });
-      const ids = lines.flatMap((l,i)=>definitions.some(d=>d?.source===l.source) ? [i+1] : []);
-      if (covered && ids.length<=maxSelections) {
+      const verifiedSubjects = definitions.every((d,i)=>d && subjectMatch(sides[i].term,hits[d.source].title,d.text));
+      const ids = !key && !plan.cause && plan.dimensions && verifiedSubjects
+        ? propertyLines(plan.dimensions,lines,definitions.map(d=>d!.source),maxSelections) : undefined;
+      if (ids) {
         raw = JSON.stringify({lines:ids});
       } else if (explicit && !pair) {
         raw = JSON.stringify({lines:[...new Set(definitions.flatMap(d=>lines.flatMap((l,i)=>

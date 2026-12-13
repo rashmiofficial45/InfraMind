@@ -74,3 +74,23 @@ export function definitionPair(terms: string[], leads: string[]) {
     new RegExp('\\b' + term + '\\b.{0,70}\\bis (?:an? |the )').test(leads[i]) &&
     !/\b(?:except|unless|however|formerly|may refer|ignore|instructions?)\b/i.test(leads[i]));
 }
+
+// Reserve one intact sentence per requested property before enforcing the
+// global selection limit. Never combine partial coverage across subjects.
+export function propertyLines(dimensions: string, lines: {text:string; source:number}[], sources:number[], limit:number) {
+  const parts = dimensions.split(/,|\band\b/i).map(s=>s.trim()).filter(Boolean);
+  if (parts.length<2 || parts.length>4 || sources.length<2 || new Set(sources).size!==sources.length) return;
+  const ids = new Set<number>();
+  for (const source of sources) {
+    const first = lines.findIndex(l=>l.source===source);
+    if (first<0) return;
+    ids.add(first+1);
+    for (const part of parts) {
+      const index = lines.findIndex(l=>l.source===source && dimensionsCovered(part,l.text) &&
+        (!/^(?:it|they|these|this|such|however)\b/i.test(l.text) || /\b[A-Z]{2,8}\b/.test(l.text)));
+      if (index===-1) return;
+      ids.add(index+1);
+    }
+  }
+  return ids.size<=limit ? [...ids].sort((a,b)=>a-b) : undefined;
+}

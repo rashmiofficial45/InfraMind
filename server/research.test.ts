@@ -139,3 +139,11 @@ test('a version value is not a scope and environment aliases do not break ties',
   assert.equal(disagreement('What is Stone version?',rows('Stone version is v3.','Stone version is v6.'))?.resolved,false);
   assert.equal(disagreement('What is Stone production budget?',rows('Stone prod budget is 1.','Stone production budget is 2.'))?.resolved,false);
 });
+
+test('property selection reserves the last supported dimension on each side',async()=>{
+  const {propertyLines}=await import('./web-plan.js');
+  const lines=[1,2].flatMap(source=>['Introduction.','Capacity is 12.','Another note.','Other notes.','Weight is 6.'].map(text=>({text,source})));
+  assert.deepEqual(propertyLines('capacity and weight',lines,[1,2],8),[1,2,5,6,7,10]);
+  assert.equal(propertyLines('capacity and weight',lines.slice(0,-1),[1,2],8),undefined);
+  assert.equal(propertyLines('capacity and weight',lines,[1,1],8),undefined);
+});
