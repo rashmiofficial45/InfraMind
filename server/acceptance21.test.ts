@@ -95,3 +95,26 @@ test('Only guest place metadata is reused and expiry forces a new lookup',async 
   cache.get('Oslo')!.expires=0;
   assert.equal((await run()).requests,1);
 });
+
+test('Single named procedure excludes unrelated instructions and preserves cross-page caveats', async () => {
+  const {planEvidence} = await import('./grounding.js');
+  const pages = ['Open the auth console.', 'Never continue on error.', 'Restart the network switch.'].map((text,i) =>
+    ({...sources[0],id:i+1,text,title:i===2?'Switch maintenance':'Birch gateway',recordId:i===2?'b':'a'}));
+  const q='How do I check the Birch gateway?';
+  assert.deepEqual(planEvidence(pages,q,q).lines.map(l=>l.source),[1,2]);
+  const both='How do I check the Birch gateway and switch maintenance?';
+  assert.equal(planEvidence(pages,both,both).lines.length,3);
+});
+
+test('An equivalent duplicate in a single passage needs no second selection', () => {
+  const result=fieldCoverage('What is Fern database connection pool size?',lines);
+  assert.equal(result?.ids.length,1);
+});
+
+test('Ownership shortcut requires an explicit matching subject and no conflicting owners', () => {
+  const question = 'Who owns Birch?';
+  const statement = {title:'Birch.md',text:'Birch is owned by Arbor.',source:1,line:1};
+  assert.equal(fieldCoverage(question,[statement])?.count,1);
+  assert.equal(fieldCoverage(question,[statement,{...statement,text:'Birch is owned by Elm.'}]),undefined);
+  assert.equal(fieldCoverage(question,[{...statement,text:'Pine is owned by Elm.'}]),undefined);
+});

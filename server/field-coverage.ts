@@ -23,6 +23,14 @@ export function fieldCoverage(question: string, lines: Line[]) {
   const titles = [...new Set(lines.map(l => normalize(plainTitle(l.title))))].filter(Boolean);
   const groups: Line[][] = [];
   const scoped = (title: string) => lines.filter(l => normalize(plainTitle(l.title)) === title);
+  const owner = /^who owns (.+)$/i.exec(q);
+  if (owner) {
+    const name = normalize(owner[1]);
+    const candidates = scoped(name).filter(l => fields[0][1].test(l.text));
+    if (candidates.length !== 1 || !contains(candidates[0].text, name) ||
+        /\b(?:unless|except|if|formerly|previously|not|might|may)\b/i.test(candidates[0].text)) return;
+    return { ids: [candidates[0].line], count: 1 };
+  }
   const comparison = /^compare both (.+?) (?:regions|services|environments|clusters|instances) across (.+)$/i.exec(q);
   if (comparison) {
     const names = titles.filter(t => t.startsWith(normalize(comparison[1]) + ' '));
@@ -43,7 +51,11 @@ export function fieldCoverage(question: string, lines: Line[]) {
     for (const item of split(tail)) {
       const match = field(item);
       if (!match) return;
-      groups.push(scoped(title).filter(l => match.test(l.text)));
+      const entries = scoped(title).filter(l => match.test(l.text));
+      // Deduplicate only identical scoped and subjectless facts in one passage.
+      const named = entries.filter(l => contains(l.text,title));
+      const fact = (l: Line) => normalize(l.text).replace(/^the /, '').replace(title + ' ', '');
+      groups.push(named.length === 1 && entries.every(l => l.source === named[0].source && fact(l) === fact(named[0])) ? named : entries);
     }
   }
   if (!groups.length || groups.some(group => group.length !== 1)) return;
