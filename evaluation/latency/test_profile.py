@@ -67,6 +67,25 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(driver(dict(row, event=None)), 'other')
         self.assertEqual(driver(dict(row, calls=[dict(promptEvalMs=3000)])), 'prefill')
 
+    def test_transfer_sets_are_separate_and_cannot_replace_exposed_cases(self):
+        fresh = dict(self.records[0], suite='generalization', id='Z1')
+        follow = [dict(fresh, suite='transfer', id=f'H{i:02d}') for i in range(1, 13)]
+        categories = dict(self.names, generalization={'Z1': 'test'})
+        text = report(self.records + [fresh] + follow, categories)
+        self.assertIn('| G (exposed) | 1 |', text)
+        self.assertIn('| Transfer | 12 |', text)
+        with self.assertRaises(ValueError):
+            report(self.records + [fresh] + follow[:-1], categories)
+
+    def test_eligibility_errors_differ_from_response_grades(self):
+        from evaluation.latency.compare25 import summarize
+        rows = [dict(self.records[0], id=str(i), path=p, total=t, calls=[])
+                for i, (p, t) in enumerate([('fast', 1700), ('fast', 10), ('deep', 65), ('balanced', 50)])]
+        ref = {str(i): {'eligible': i in (0, 2)} for i in range(4)}
+        result = summarize('test', 'G', rows, ref)
+        self.assertEqual(result[3:5], ['57.50', '1700.00'])
+        self.assertEqual(result[-6:], [1, 1, 1, 1, '50.00', '50.00'])
+
     def test_rejection_does_not_inflate_no_generation_results(self):
         row = next(r for r in self.records if r['id'] == 'U37')
         self.assertEqual(cohort(row), 'unclassified')

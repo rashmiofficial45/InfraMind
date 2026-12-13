@@ -261,4 +261,7 @@ if __name__ == '__main__':
     parser.add_argument('--categories', type=Path, help='Frozen fresh case file, only after candidate freeze')
     args = parser.parse_args()
     data = [json.loads(line) for path in args.files for line in path.read_text().splitlines() if line.strip()]
-    print(report(data, labels(args.categories)))
+    categories = labels(args.categories)
+    if any(r['suite'] == 'transfer' for r in data):
+        categories['transfer'] = case_map('transfer', EVAL / 'transfer' / 'cases.json')
+    print(report(data, categories))
