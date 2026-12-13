@@ -11,7 +11,9 @@ assert(['localhost', '127.0.0.1'].includes(origin.hostname) && !origin.username 
 const email = process.env.INFRAMIND_REPLAY_EMAIL;
 const password = process.env.INFRAMIND_REPLAY_PASSWORD;
 assert(email && password, 'Set the disposable account credentials in environment variables.');
-const dataset = process.env.INFRAMIND_REPLAY_SUITE === 'unseen' ? new URL('../unseen/', import.meta.url) : new URL('./', import.meta.url);
+const suite = process.env.INFRAMIND_REPLAY_SUITE ?? 'original';
+assert(['original', 'unseen', 'research'].includes(suite));
+const dataset = new URL(suite === 'original' ? './' : '../' + suite + '/', import.meta.url);
 const cases = JSON.parse(await readFile(new URL('./cases.json', dataset), 'utf8'));
 const files = new URL('./fixtures/', dataset);
 const chatIds = new Set();
@@ -60,6 +62,7 @@ try {
   const conversations = {};
   for (const test of cases) {
     if (process.env.INFRAMIND_CONTROLLED === '1' && process.env.INFRAMIND_SMOKE_ID && test.id !== process.env.INFRAMIND_SMOKE_ID) continue;
+    if (suite === 'research' && process.env.INFRAMIND_REPLAY_SPLIT && test.split !== process.env.INFRAMIND_REPLAY_SPLIT) continue;
     const started = performance.now();
     const group = test.group ?? test.id[0];
     const { question, mode, style } = test;
@@ -88,7 +91,11 @@ try {
           range.start >= 0 && range.end > range.start && range.end <= source.text.length);
     });
     console.log(JSON.stringify({ controlled: process.env.INFRAMIND_CONTROLLED === '1', id: test.id, status: response.status, error, firstTextMs,
-      validCitationRanges, elapsedMs: performance.now() - started, answer: done?.answer,
+      validCitationRanges, citationCount: done?.citations?.length,
+      ...(suite === 'research' ? { quotes: done?.citations?.map(c => {
+        const source = done.sources.find(s => s.id === c.sourceId);
+        return c.ranges.map(r=>source?.text.slice(r.start,r.end));
+      }) } : {}), elapsedMs: performance.now() - started, answer: done?.answer,
       sources: done?.sources?.map(({ title, page }) => ({ title, page })),
       tool: done?.tool, execution: done?.execution, state: done?.state ?? 'failed' }));
   }

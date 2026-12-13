@@ -1,0 +1,1 @@
+Delta is owned by Rain team. Delta deploys at 09:00 UTC on Wednesdays. Delta timeout is 10 seconds. Delta quota is 70 GB. Delta replicas: 6.

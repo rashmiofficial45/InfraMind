@@ -1,0 +1,1 @@
+Beacon is owned by Grove team. Beacon deploys at 09:00 UTC on Sundays. Beacon timeout is 16 seconds. Beacon quota is 60 GB. Beacon replicas: 5.

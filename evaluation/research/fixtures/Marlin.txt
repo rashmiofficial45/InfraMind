@@ -1,0 +1,1 @@
+Marlin is owned by Iris team. Marlin deploys at 09:00 UTC on Tuesdays. Marlin timeout is 18 seconds. Marlin quota is 40 GB. Marlin replicas: 2.
