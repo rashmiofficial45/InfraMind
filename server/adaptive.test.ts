@@ -92,3 +92,16 @@ test('dependent retrieval does not treat missing qualification as a complete res
   assert.equal(out.tool.status,'partial');
   assert.match(out.answer,/does not establish/);
 });
+
+test('a role question keeps the mechanism after a generic lead even with three sources',()=>{
+  const evidence=[
+    {source:0,text:'Valves play a role in hydraulic systems.'},
+    {source:0,text:'A valve regulates the amount of fluid passing through the pipe.'},
+    {source:0,text:'The opening can be varied.'},
+    {source:1,text:'Hydraulic systems are used in industries.'},
+    {source:2,text:'Other components of the pump include its seals.'},
+    {source:2,text:'The pump can be placed on the ground.'},
+  ];
+  assert.deepEqual(compressEvidence('Explain the role of valves in hydraulic systems',evidence),evidence.slice(0,5));
+  assert.equal(compressEvidence('What is a valve?',evidence).length,3);
+});

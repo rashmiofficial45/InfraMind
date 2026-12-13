@@ -129,7 +129,10 @@ export function conditionTerm(text:string) {
 export function compressEvidence(query:string,lines:Passage[]) {
   const terms=words(query);
   const broad=/\b(?:why|how|and|except|unless|without|not|when|before|after|compare|between|procedure|steps)\b/i.test(query);
-  const target=broad ? 5 : 3;
+  // A role is often named in the first sentence and explained in the
+  // following one. Reserve room for both even with three distinct titles.
+  const role=/\b(?:role|purpose|function|importance|significance) of\b/i.test(query);
+  const target=broad || role ? 5 : 3;
   if (lines.length<=target) return lines;
   const keep=new Set<number>();
   for (const [i,l] of lines.entries()) {

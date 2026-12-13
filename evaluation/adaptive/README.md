@@ -1,0 +1,17 @@
+# Adaptive evaluation
+
+The [44 test cases](cases.json) use [six synthetic documents](fixtures). Each of eleven categories has two development examples and two held-out examples. The case file at commit `04108ae` has SHA-256 `559d646926ce693e47a8155efd361d9d32b0a4bdf3ce8c4b78e3ff635203f7ba`. Keep it fixed. Use new questions for further tuning. The replay imports the question, grouping, mode and style into the client. Expected answers are never included in the chat requests.
+
+## Reproduce
+
+1. Build with `npm run build`. Follow the [staging isolation requirements](../research/README.md). Use a disposable database, a synthetic administrator and the approved Oracle inference endpoint. Never connect the runner to production documents or run the models on a laptop.
+2. Inside the disposable app set `INFRAMIND_REPLAY_ORIGIN=http://127.0.0.1:3002` and provide the test email and password through the environment. Use a private results directory outside Git. For a development-only run set `INFRAMIND_REPLAY_SPLIT=development`. Unset it for a full run.
+3. Run `INFRAMIND_REPLAY_SUITE=adaptive node evaluation/complex/replay.mjs >adaptive.jsonl` with the output redirected to that directory. An interrupted run is incomplete. The replay removes its own conversations, uploads and space on orderly exit. Destroy the disposable database after review.
+4. For the full comparison, collect `original`, `refinement`, `research`, `unseen`, the previous five-round nine-preset guest replay and then `adaptive` in separate files named for the suite. The original guest driver is external. Preserve retries, failures and abstentions. Run `python3 evaluation/adaptive/summarize.py RUN_DIR >safe.jsonl 2>metrics.tsv` from the repository root. Add `--baseline` to process the older 330 records. The script rejects unexpected counts or controlled simulations and exports timing data without raw answer bodies. It does not grade answers.
+5. Run [the independent selector controls](../diagnostic/README.md) separately. After scoring, [residency.mjs](residency.mjs) measures overlapping requests and two consecutive passes through the prior hard questions. Use only inside an isolated ARM staging container with the specified disposable database name. Leave more than 120 seconds since those articles were used. The second pass can reuse article extracts. Search results and private prompts are never injected from prior answers. Service residency and remote HTTP caches are separate from this application cache.
+
+## Review
+
+Require all requested facts and their supporting links or document passages, including direction, units, exceptions and dependencies. Credit clarification or refusal only when the case calls for it. An unrelated answer, a missing relationship or an incomplete answer to an answerable question earns zero. Report successes out of all cases in each split. Keep a distinction between correct answer content, validated document offsets, claim support and next-hop relevance. A matching range alone cannot show whether the evidence answered the question.
+
+Latency measures client-observed server-sent events, including retry delay. The first token event is answer content. The first status event, first verified evidence event and internal selector token are different metrics. Percentiles use the median and nearest rank. A generation counter of zero can still include embedding or provider work. Path labels classify the recorded execution and do not independently establish that it was the cheapest possible correct plan.
