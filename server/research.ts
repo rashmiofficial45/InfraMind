@@ -100,3 +100,21 @@ export function mechanismLines(text:string,query:string,title:string) {
     return shared.length && causal ? [{s,i,score:shared.length}] : [];
   }).sort((a,b)=>b.score-a.score||a.i-b.i).slice(0,2).map(x=>x.s);
 }
+
+// Only accept a literal expansion in a public sibling article. Multiple
+// expansions mean the term is ambiguous, so do not infer a meaning.
+export function publicExpansion(term:string, leads:string[]) {
+  if (!/^[A-Z]{2,8}$/.test(term)) return;
+  const found = new Set<string>();
+  for (const lead of leads) {
+    if (!safePassage(lead)) continue;
+    const prefix = lead.split('('+term+')');
+    for (const part of prefix.slice(0,-1)) {
+      const words = part.trim().split(/\s+/).slice(-term.length);
+      if (words.every(w=>/^[a-z]{2,22}$/i.test(w)) && words.map(w=>w[0]).join('').toUpperCase()===term) {
+        found.add(words.join(' ').toLowerCase());
+      }
+    }
+  }
+  if (found.size===1) return [...found][0];
+}

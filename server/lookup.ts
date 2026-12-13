@@ -1,4 +1,4 @@
-import { articleCache, mechanismLines, hasLabel, rankedPassages, safePassage, titleScore } from './research.js';
+import { publicExpansion, articleCache, mechanismLines, hasLabel, rankedPassages, safePassage, titleScore } from './research.js';
 import { propertyLines, definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered } from './web-plan.js';
 import { z } from 'zod';
 import type { PublicLookup, ToolResult } from '../shared/lookup.js';
@@ -130,8 +130,9 @@ async function search(query: string, signal: AbortSignal, key?: string, enrich?:
 // A single batched request checks conventional technical article titles.
 // Resolve MediaWiki aliases internally. Never follow an outbound redirect.
 async function technicalDefinitions(subject: string, signal: AbortSignal): Promise<Finding[]> {
-  const qualifiers = ['computing','computer science','computer programming','programming','networking','software engineering','data structure','abstract data type','software','operating system'];
-  const titles = qualifiers.map(q=>subject+' ('+q+')');
+  const qualifiers = ['computing','computer science','computer programming','programming','networking','data structure'];
+  const titles = [...qualifiers.map(q=>subject+' ('+q+')'),
+    ...['computer','network','database','communication'].map(q=>q+' '+subject)];
   const data = await get('https://en.wikipedia.org/w/api.php',{
     action:'query',titles:titles.join('|'),prop:'extracts',exintro:'1',explaintext:'1',
     exlimit:'10',exchars:'650',format:'json',formatversion:'2',redirects:'1',
@@ -145,7 +146,7 @@ async function technicalDefinitions(subject: string, signal: AbortSignal): Promi
     if (!p.pageid || !first || !safePassage(text) || /may (?:also )?refer to:/i.test(text)) return [];
     const title = p.title.toLowerCase();
     const label = title.split(' (')[0];
-    if (!titles.includes(title) && !technicalMatch(subject,p.title,text) && !(label===subject && /\((operating system|data structure|abstract data type|computer networking)\)$/.test(title))) return [];
+    if (!titles.includes(title) && !technicalMatch(subject,p.title,text) && !(label===subject && /\((operating system|data structure|abstract data type|computer networking|high-level programming language)\)$/.test(title))) return [];
     if (!hasLabel(first.toLowerCase(),subject) || !/\b(is|are|refers to|means|represents|symbolizes)\b/i.test(first)) return [];
     return [{title:p.title,url:'https://en.wikipedia.org/?curid='+p.pageid,text}];
   }).sort((a,b)=>Number(b.title.toLowerCase().startsWith(subject+' ('))-Number(a.title.toLowerCase().startsWith(subject+' (')));
@@ -347,7 +348,8 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
           const missing = terms.findIndex((term,i)=>!results[i].some(h=>subjectMatch(term,h.title,h.text)));
           if (missing>=0 && (/^[A-Z]{2,8}$/.test(terms[missing]) || plan.dimensions)) {
             requests++;
-            const query = terms[missing]+' '+(plan.dimensions || 'definition');
+            const expansion = publicExpansion(terms[missing],results.flat().map(h=>h.text));
+            const query = expansion ?? terms[missing]+' '+(plan.dimensions || 'definition');
             const extra = await search(query,signal,undefined,enrich(terms[missing])).catch(()=>[]);
             signal.throwIfAborted();
             results[missing].push(...extra);
@@ -386,6 +388,17 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         if (mechanism && !key) {
           const best = hits.find(h=>mechanismLines(h.text,call.query,h.title).length);
           if (!best && hits.length) await enrich(hits[0].title)(hits);
+          if (!hits.some(h=>mechanismLines(h.text,call.query,h.title).length) && !/\band\b/i.test(call.query)) {
+            const keywords = call.query.replace(/^(?:explain )?(?:how|why) (?:does|do|is|are) (?:an? |the )?/i,'')
+              .replace(/\s+(?:work|occur|form)\??$/i,'').replace(/\?$/,'').trim();
+            if (keywords && keywords!==call.query && !hits.some(h=>topic(h.title)===topic(keywords))) {
+              requests++;
+              const extra = await search(keywords,signal).catch(()=>[]);
+              signal.throwIfAborted();
+              const added = extra.filter(h=>!hits.some(x=>x.url===h.url) && mechanismLines(h.text,call.query,h.title).length);
+              hits = [...added.slice(0,1),...hits];
+            }
+          }
         }
         if (key) {
           const trusted = (hit: Finding) => Number(/(^|\.)(?:ietf\.org|rfc-editor\.org|developer\.mozilla\.org|w3\.org|docs\.python\.org)$/.test(new URL(hit.url).hostname));
