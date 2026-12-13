@@ -417,6 +417,19 @@ export function readLineSelection(value: string, lines: ReturnType<typeof indexE
   const selected = selectedLineIds(value, lines);
   if (!selected) return { state: 'invalid', text: null };
   const current = question.split(/\n(?:Previous topic|Incident):/)[0];
+  // Keep the immediately preceding navigation step when a procedure starts
+  // mid-sequence. Never cross a passage or infer an action absent from it.
+  if (/\bsteps\b/i.test(current) && selected.length < maxSelections) {
+    const index = selected.findIndex(id=>lines.some(l=>l.line===id && /^(?:select|click|choose)\b/i.test(l.text)));
+    if (index >= 0) {
+      const position = lines.findIndex(l=>l.line===selected[index]);
+      const previous = lines[position-1];
+      if (previous && previous.source===lines[position].source && !selected.includes(previous.line) &&
+          /^open .{1,80}\b(?:console|panel|menu|dashboard|settings)\.?$/i.test(previous.text)) {
+        selected.splice(index,0,previous.line);
+      }
+    }
+  }
   const allowTitles = !presentation || !current || /\b(?:title|titled|filename|file name|name of (?:the |this )?(?:file|document|guide|book))\b/i.test(current);
   const chosen = selected.map(id => lines.find(line => line.line === id)!).filter(item => allowTitles || !titleOnly(item));
   // Identical instructions can occur in unrelated files. Only drop a duplicate

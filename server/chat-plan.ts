@@ -6,8 +6,15 @@ import type { AnswerStyle } from '../shared/answer-style.js';
 
 export function planDocumentQuestion(original: string, history: string[], style: AnswerStyle) {
   const previous = history.at(-1);
+  // Reuse a single explicitly named subject only inside private retrieval.
+  const subject = /^(?:who owns|when does) ([\p{L}\d_-]+(?: [\p{L}\d_-]+){0,3}?)(?: deploy)?[?.!]*$/iu.exec(previous ?? '')?.[1];
+  const follow = /^(?:and )?(?:when does it deploy|what is its (timeout|quota|schedule|retry limit))[?.!]*$/i.exec(original);
+
   const other = /^what about the other one[?.!]*$/i.test(original);
   let resolved = contextualQuery(original, previous);
+  if (follow && subject && !/\b(?:and|or|both|it|they|the|this|that)\b/i.test(subject)) {
+    resolved = 'What is '+subject+' '+(follow[1] ?? 'schedule')+'?';
+  }
   if (other && previous) {
     // Resolve only an explicit pair in a recent user question. Never source
     // new context from previous model output or evidence snapshots.
@@ -25,6 +32,8 @@ export function planDocumentQuestion(original: string, history: string[], style:
       if (left !== right && fields.every(term => tokens.includes(term))) resolved = 'What is ' + pair[left ? 1 : 0] + '?';
     }
   }
+  const correction = /^actually,?\s+(who owns .+|what is .+|when does .+)$/i.exec(original);
+  if (correction) resolved = correction[1];
   // A schedule or owner does not establish a duration. Ask for the
   // activity when this reference follows multiple independent facts.
   const vagueDuration = /^how long does (?:it|that) take[?.!]*$/i.test(original)
@@ -41,7 +50,7 @@ export function planDocumentQuestion(original: string, history: string[], style:
     original, resolved, style, tool: 'documents' as const,
     complexity: parts.length > 1 || /\bby how many\b/i.test(original) ? 'reasoning' as const : 'fast' as const,
     requirements: parts,
-    needsClarification: Boolean(vagueDuration) || (other && resolved === original),
+    needsClarification: Boolean(vagueDuration) || Boolean(follow && resolved === original) || (other && resolved === original),
   };
 }
 

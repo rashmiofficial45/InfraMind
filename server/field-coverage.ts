@@ -27,7 +27,9 @@ export function fieldCoverage(question: string, lines: Line[]) {
   if (owner) {
     const name = normalize(owner[1]);
     const candidates = scoped(name).filter(l => fields[0][1].test(l.text));
-    if (candidates.length !== 1 || !contains(candidates[0].text, name) ||
+    if (candidates.length !== 1 || ![
+      name+' is owned by ', 'the '+name+' owner is ', name+' owner is ', 'the owner of '+name+' is ',
+    ].some(prefix=>normalize(candidates[0].text).startsWith(prefix)) ||
         /\b(?:unless|except|if|formerly|previously|not|might|may)\b/i.test(candidates[0].text)) return;
     return { ids: [candidates[0].line], count: 1 };
   }
@@ -44,8 +46,8 @@ export function fieldCoverage(question: string, lines: Line[]) {
     const list = /^(?:outline|list|summarize|what is|what are) (?:the )?(.+)$/i.exec(q);
     if (!list) return;
     const body = normalize(list[1]);
-    const names = titles.filter(t => body.startsWith(t + ' '));
-    if (names.length !== 1) return;
+    const names = titles.filter(t => body.startsWith(t + ' ')).sort((a,b)=>b.length-a.length);
+    if (!names.length) return;
     const title = names[0];
     const tail = list[1].split(/\s+/).slice(title.split(' ').length).join(' ');
     for (const item of split(tail)) {

@@ -1,15 +1,27 @@
+import { hasLabel } from './research.js';
 // Only the opt-in public clause enters a search. The optional domain is a
 // fixed label, never copied from a document, a previous question or an answer.
 export function webPlan(query: string, technical = false) {
   const clean = query.replace(/[?.!]+$/, '').replace(/\s+(?:in|as) (?:a |an )?(?:markdown )?(?:table|outline|list|bullet points?)$/i, '');
+  const multipart = /^compare (.+?)(?: (?:for|across) (.+))?$/i.exec(clean);
+  if (multipart?.[1].includes(',')) {
+    const terms = multipart[1].split(/,\s*(?:and )?| and /i).map(t => t.trim());
+    if (terms.length >= 3 && terms.length <= 4 && terms.every(t => t && t.length <= 60)) {
+      return { terms, queries: terms, dimensions: multipart[2] ?? '' };
+    }
+  }
+  const contrast = /^(.+?) and (?:why|how) (?:are|is) (.+?) different from (.+)$/i.exec(clean);
+  if (contrast) return { terms: contrast.slice(2), queries: contrast.slice(2), cause: contrast[1], dimensions: '' };
   const pair = /^(?:compare|(?:(?:explain|show|what is) the differences? between)) (.+?) (?:with|and|versus|vs\.?) (.+?)(?: for (.+))?$/i.exec(clean)
     ?? /^how do (.+?) and (.+?) differ(?: in (.+))?$/i.exec(clean);
-  if (pair) {
-    const terms = pair.slice(1, 3).map(s => s.replace(/^an? /i, ''));
+  if (pair && !multipart?.[1].includes(',')) {
+    const terms = pair.slice(1, 3).map(s => s.replace(/^(?:an|a) /, ''));
     const context = / (in|for) ([A-Z]{2,8})$/.exec(terms[1]);
     if (context) terms[1] = terms[1].slice(0, -context[0].length);
     return { terms, queries: terms.map(s => context ? s + ' ' + context[2] : s), dimensions: pair[3] ?? '' };
   }
+  const versus = /^([\w -]{1,48}) (?:vs\.?|versus) ([\w -]{1,48})$/i.exec(clean);
+  if (versus) return { terms: versus.slice(1), queries: versus.slice(1), dimensions: '' };
   const definition = /^(?:what is|define|explain) (?:an? )?([a-z][a-z-]{2,})$/.exec(clean.replace(/^\w/, c => c.toLowerCase()));
   if (technical && definition) return { subject: definition[1], queries: ['software ' + definition[1]] };
   const relation = /^how does (?:an? )?(.+?) use (.+?) to .+$/i.exec(clean);
@@ -19,12 +31,18 @@ export function webPlan(query: string, technical = false) {
 
 const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 export function technicalMatch(subject: string, title: string, text: string) {
+  const stem = subject.replace(/e$/, '');
+  const [noun, ...domain] = words(title);
+  if ([stem + 'ing',stem + 'ization',subject + 'ization'].includes(noun) &&
+      /^(?:version control|computing|software|programming)$/.test(domain.join(' ')) &&
+      words(text.slice(0,320)).some(w => w === noun || w === subject || w === subject+'s')) return true;
   return [subject, 'software ' + subject, subject + ' computing', subject + ' software', subject + ' computer science', subject + ' programming'].includes(words(title).join(' ')) &&
     /\b(software|systems?|computing|computer|programming|application|networking|database|cloud|server|programs?|applications|operating system)\b/i.test(title + ' ' + text.split('. ')[0]);
 }
 
 export function subjectMatch(term: string, title: string, text: string) {
-  if (/^[A-Z] /.test(term)) return title.includes(term) || text.slice(0, 200).includes(term);
+  if (/^[A-Z] /.test(term)) return hasLabel(title,term) || hasLabel(text.slice(0, 200),term);
+  if (term.endsWith('s') && (' '+words(text).join(' ')+' ').includes(' '+words(term).join(' ').slice(0,-1)+' ')) return true;
   const tokens = words(title);
   const target = words(term);
   if (!target.length) return false;
@@ -40,9 +58,10 @@ export function subjectMatch(term: string, title: string, text: string) {
 
 export function dimensionsCovered(dimensions: string, text: string) {
   if (!dimensions) return true;
+  if (/\bwhen\b/i.test(dimensions) && !/\b(?:before|after|during|runtime|run.time|in advance|ahead of time|at execution|without first)\b/i.test(text)) return false;
   const tokens = words(text);
   return dimensions.split(/,|\band\b/i).filter(s => s.trim()).every(part =>
-    words(part).some(term => term.length > 3 && tokens.some(t => t.startsWith(term.slice(0, 5)))));
+    words(part).some(term => term.length > 3 && tokens.some(t => t.startsWith(term.slice(0, 5)) || t.startsWith('un'+term.slice(0, 5)) || t.startsWith('re'+term.slice(0, 5)))));
 }
 
 // Restrict the comparison shortcut to unqualified abbreviations whose

@@ -247,8 +247,10 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
     try {
       const direct = input.mode === 'location' || input.mode === 'web';
       const presentation = presentationFor(input.question, input.style);
+      const routeStart = performance.now();
       const tasks = executionPlan(input.question, input.mode);
       const lookup = tasks.mixed || /;\s*(?:web|location):/i.test(input.question) ? undefined : publicLookup(input.question, input.mode);
+      observe('Intent, decomposition and routing', routeStart);
       if (tasks.mixed && !tasks.external) throw new HttpError(400, 'Choose a short, non-sensitive public clause.');
       if (input.incidentId && input.mode !== 'private') throw new HttpError(400, 'Incident questions stay private.');
       if (direct && !lookup) throw new HttpError(400, 'Use a short public query without private information.');
