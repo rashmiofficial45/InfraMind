@@ -12,7 +12,7 @@ const email = process.env.INFRAMIND_REPLAY_EMAIL;
 const password = process.env.INFRAMIND_REPLAY_PASSWORD;
 assert(email && password, 'Set the disposable account credentials in environment variables.');
 const suite = process.env.INFRAMIND_REPLAY_SUITE ?? 'original';
-assert(['original', 'unseen', 'research', 'refinement'].includes(suite));
+assert(['original', 'unseen', 'research', 'refinement', 'adaptive'].includes(suite));
 const dataset = new URL(suite === 'original' ? './' : '../' + suite + '/', import.meta.url);
 const cases = JSON.parse(await readFile(new URL('./cases.json', dataset), 'utf8'));
 const files = new URL('./fixtures/', dataset);
@@ -62,7 +62,7 @@ try {
   const conversations = {};
   for (const test of cases) {
     if (process.env.INFRAMIND_CONTROLLED === '1' && process.env.INFRAMIND_SMOKE_ID && test.id !== process.env.INFRAMIND_SMOKE_ID) continue;
-    if (suite === 'research' && process.env.INFRAMIND_REPLAY_SPLIT && test.split !== process.env.INFRAMIND_REPLAY_SPLIT) continue;
+    if ((suite === 'research' || suite === 'adaptive') && process.env.INFRAMIND_REPLAY_SPLIT && test.split !== process.env.INFRAMIND_REPLAY_SPLIT) continue;
     const started = performance.now();
     const group = test.group ?? test.id[0];
     const { question, mode, style } = test;

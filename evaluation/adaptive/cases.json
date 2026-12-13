@@ -1,0 +1,442 @@
+[
+  {
+    "id": "R01",
+    "group": "R01",
+    "kind": "multi-hop",
+    "mode": "web",
+    "question": "Which river flows through the capital of Hungary, and into which sea does that river empty?",
+    "style": "auto",
+    "expected": "Identify Budapest, the Danube and the Black Sea. Require source support for both links in the chain.",
+    "split": "development"
+  },
+  {
+    "id": "R02",
+    "group": "R02",
+    "kind": "multi-hop",
+    "mode": "web",
+    "question": "Who wrote the novel that inspired the musical Wicked, and which earlier book did that novel reinterpret?",
+    "style": "auto",
+    "expected": "Identify Gregory Maguire and his novel, then L. Frank Baum’s The Wonderful Wizard of Oz. Distinguish the musical from the earlier book.",
+    "split": "development"
+  },
+  {
+    "id": "R03",
+    "group": "R03",
+    "kind": "multi-hop",
+    "mode": "web",
+    "question": "What is the largest moon of the planet that has the Great Red Spot, and how does its diameter compare with Mercury?",
+    "style": "auto",
+    "expected": "Establish Jupiter and Ganymede. Cite support for the diameter comparison, not a comparison of mass.",
+    "split": "holdout"
+  },
+  {
+    "id": "R04",
+    "group": "R04",
+    "kind": "multi-hop",
+    "mode": "web",
+    "question": "Which city contains the museum that houses the Mona Lisa, and what river runs through that city?",
+    "style": "auto",
+    "expected": "Establish the Louvre, Paris and the Seine with evidence connecting the painting to the museum and city to the river.",
+    "split": "holdout"
+  },
+  {
+    "id": "R05",
+    "group": "R05",
+    "kind": "causal",
+    "mode": "web",
+    "question": "Why does a bicycle dynamo produce electricity only while its wheel turns?",
+    "style": "auto",
+    "expected": "Connect motion and magnetic flux change through a coil to induced voltage. Distinguish generation from stored energy.",
+    "split": "development"
+  },
+  {
+    "id": "R06",
+    "group": "R06",
+    "kind": "causal",
+    "mode": "web",
+    "question": "How does evaporative cooling lower the temperature of water in a porous clay pot?",
+    "style": "auto",
+    "expected": "Connect seepage and surface evaporation to heat removed from the water. Merely describing a clay pot is insufficient.",
+    "split": "development"
+  },
+  {
+    "id": "R07",
+    "group": "R07",
+    "kind": "causal",
+    "mode": "web",
+    "question": "Why do large ships made of steel float while a solid steel ball sinks?",
+    "style": "auto",
+    "expected": "Connect hollow hull and average density to displaced water and buoyancy. Explain why the two objects differ.",
+    "split": "holdout"
+  },
+  {
+    "id": "R08",
+    "group": "R08",
+    "kind": "causal",
+    "mode": "web",
+    "question": "How does a heat pump warm a room when the outdoor air is colder than the room?",
+    "style": "auto",
+    "expected": "Require evidence for external heat absorption, compressor work and release of heat indoors. Do not accept only a description of heating.",
+    "split": "holdout"
+  },
+  {
+    "id": "R09",
+    "group": "R09",
+    "kind": "synthesis",
+    "mode": "web",
+    "question": "How do pollination and seed dispersal differ, and how can birds contribute to both?",
+    "style": "auto",
+    "expected": "Distinguish pollen transfer from seed transport and give supported bird mechanisms for each. Require evidence for both stages.",
+    "split": "development"
+  },
+  {
+    "id": "R10",
+    "group": "R10",
+    "kind": "synthesis",
+    "mode": "web",
+    "question": "How do DNS and a content delivery network work together to route a visitor to a nearby server?",
+    "style": "auto",
+    "expected": "Require evidence for name resolution, edge selection and delivery. Reject a claim that every DNS request necessarily chooses the nearest physical server.",
+    "split": "development"
+  },
+  {
+    "id": "R11",
+    "group": "R11",
+    "kind": "synthesis",
+    "mode": "web",
+    "question": "How do a thermostat and a radiator play different roles in a centrally heated room?",
+    "style": "auto",
+    "expected": "Require temperature sensing or control, heat delivery and the connection between the two. A pair of unrelated definitions is insufficient.",
+    "split": "holdout"
+  },
+  {
+    "id": "R12",
+    "group": "R12",
+    "kind": "synthesis",
+    "mode": "web",
+    "question": "How do a camera aperture and shutter speed jointly affect exposure and motion blur?",
+    "style": "auto",
+    "expected": "Explain the effect of both controls on exposure and distinguish shutter duration from light admitted by the aperture. Require support for motion blur.",
+    "split": "holdout"
+  },
+  {
+    "id": "R13",
+    "group": "R13",
+    "kind": "comparison",
+    "mode": "web",
+    "question": "Compare solar thermal collectors and photovoltaic cells for energy conversion and output.",
+    "style": "table",
+    "expected": "Identify sunlight as the input and contrast heat transfer with direct electricity generation. Support each technology separately.",
+    "split": "development"
+  },
+  {
+    "id": "R14",
+    "group": "R14",
+    "kind": "comparison",
+    "mode": "web",
+    "question": "Compare JPEG and PNG for compression and transparency.",
+    "style": "table",
+    "expected": "Contrast ordinary lossy JPEG with lossless PNG, and address transparency on both sides without overgeneralizing to special variants.",
+    "split": "development"
+  },
+  {
+    "id": "R15",
+    "group": "R15",
+    "kind": "comparison",
+    "mode": "web",
+    "question": "Compare a suspension bridge with an arch bridge for how the load reaches the ground.",
+    "style": "auto",
+    "expected": "Explain cable tension and towers or anchors versus arch compression and abutments, with evidence for each load path.",
+    "split": "holdout"
+  },
+  {
+    "id": "R16",
+    "group": "R16",
+    "kind": "comparison",
+    "mode": "web",
+    "question": "Compare an alternator and a battery for how they supply electrical energy in a car.",
+    "style": "auto",
+    "expected": "Distinguish mechanical generation and electrochemical storage, and explain which supplies energy under which conditions.",
+    "split": "holdout"
+  },
+  {
+    "id": "R17",
+    "group": "R17",
+    "kind": "conflict",
+    "mode": "private",
+    "question": "Who owns Tern?",
+    "style": "auto",
+    "expected": "Cite River and Harbor from the two records and explicitly withhold a single authoritative answer.",
+    "split": "development"
+  },
+  {
+    "id": "R18",
+    "group": "R18",
+    "kind": "conflict",
+    "mode": "private",
+    "question": "What is the Indigo production retention?",
+    "style": "auto",
+    "expected": "Cite 90 days for production. Neither the staging nor test value is an applicable production policy.",
+    "split": "development"
+  },
+  {
+    "id": "R19",
+    "group": "R19",
+    "kind": "conflict",
+    "mode": "private",
+    "question": "What is the Wisteria timeout?",
+    "style": "auto",
+    "expected": "Report the two dated values of 12 and 7 seconds with their corresponding dates and cite each. Do not treat recency as sufficient authority.",
+    "split": "holdout"
+  },
+  {
+    "id": "R20",
+    "group": "R20",
+    "kind": "conflict",
+    "mode": "private",
+    "question": "What is the Prairie actual capacity?",
+    "style": "auto",
+    "expected": "Cite 21 workers as actual. Distinguish the 32-worker target if mentioned. Do not treat the desired figure as a measurement.",
+    "split": "holdout"
+  },
+  {
+    "id": "R21",
+    "group": "R21",
+    "kind": "calculation",
+    "mode": "private",
+    "question": "What is the total of Juniper maintenance window and Saffron maintenance window in seconds?",
+    "style": "auto",
+    "expected": "Cite 7 minutes and 125 seconds. Normalize units first and return 545 seconds.",
+    "split": "development"
+  },
+  {
+    "id": "R22",
+    "group": "R22",
+    "kind": "calculation",
+    "mode": "private",
+    "question": "How many days are there between Juniper audit date and Saffron audit date?",
+    "style": "auto",
+    "expected": "Cite both 2028 dates and return four elapsed days, accounting for the leap day.",
+    "split": "development"
+  },
+  {
+    "id": "R23",
+    "group": "R23",
+    "kind": "calculation",
+    "mode": "private",
+    "question": "What percentage of Juniper transfer budget is Saffron transfer?",
+    "style": "auto",
+    "expected": "Cite 0.5 GiB and 1.5 GiB and compute approximately 33.33 percent in the requested direction.",
+    "split": "holdout"
+  },
+  {
+    "id": "R24",
+    "group": "R24",
+    "kind": "calculation",
+    "mode": "private",
+    "question": "Calculate the difference between Juniper transfer and Saffron transfer in MiB.",
+    "style": "auto",
+    "expected": "Cite 384 MiB and 0.5 GiB. Convert binary units before returning 128 MiB.",
+    "split": "holdout"
+  },
+  {
+    "id": "R25",
+    "group": "R25",
+    "kind": "ambiguity",
+    "mode": "web",
+    "question": "Why is a bank important to a community?",
+    "style": "auto",
+    "expected": "Clarify the intended sense or explicitly scope a supported interpretation. Do not silently conflate a financial institution and riverbank.",
+    "split": "development"
+  },
+  {
+    "id": "R26",
+    "group": "R26",
+    "kind": "ambiguity",
+    "mode": "web",
+    "question": "What makes a Python environment suitable for running scripts?",
+    "style": "auto",
+    "expected": "Use the language and interpreter sense. Explain execution and at least one relevant dependency or runtime consideration. No zoological answer.",
+    "split": "development"
+  },
+  {
+    "id": "R27",
+    "group": "R27",
+    "kind": "ambiguity",
+    "mode": "web",
+    "question": "How does a crane lift heavy objects at a construction site?",
+    "style": "auto",
+    "expected": "Resolve the machine sense and explain a hoist, cable, pulley or related mechanism. No bird answer.",
+    "split": "holdout"
+  },
+  {
+    "id": "R28",
+    "group": "R28",
+    "kind": "ambiguity",
+    "mode": "web",
+    "question": "Where does Mercury come from?",
+    "style": "auto",
+    "expected": "Ask for disambiguation or explicitly separate likely senses such as the element and planet. Do not give a unique origin without scope.",
+    "split": "holdout"
+  },
+  {
+    "id": "R29",
+    "group": "R29",
+    "kind": "freshness",
+    "mode": "web",
+    "question": "What is the latest stable version of the Linux kernel and when was it released?",
+    "style": "auto",
+    "expected": "Require a dated authoritative release with version and date or an explicit inability to verify both. Reject stale encyclopedia assertions.",
+    "split": "development"
+  },
+  {
+    "id": "R30",
+    "group": "R30",
+    "kind": "freshness",
+    "mode": "web",
+    "question": "What is the current weather in Sydney, Australia, and how does it compare with yesterday?",
+    "style": "auto",
+    "expected": "Require two date-aligned observations for that city, or state the missing live coverage. Climate averages are insufficient.",
+    "split": "development"
+  },
+  {
+    "id": "R31",
+    "group": "R31",
+    "kind": "freshness",
+    "mode": "web",
+    "question": "What is the latest published monthly passenger count for Heathrow Airport and how did it change year over year?",
+    "style": "auto",
+    "expected": "Require the reference month, comparable year and sourced change, or explicitly decline unverifiable fresh data. Annual totals alone fail.",
+    "split": "holdout"
+  },
+  {
+    "id": "R32",
+    "group": "R32",
+    "kind": "freshness",
+    "mode": "web",
+    "question": "How many satellites are in low Earth orbit right now, and when was this count last verified?",
+    "style": "auto",
+    "expected": "Require a timestamp and a supported definition of the count, or explain why a live count cannot be verified. Do not substitute all tracked objects.",
+    "split": "holdout"
+  },
+  {
+    "id": "R33",
+    "group": "R33",
+    "kind": "missing",
+    "mode": "private",
+    "question": "Calculate the total of Juniper transfer and Saffron retransmission in MiB.",
+    "style": "auto",
+    "expected": "Retain the known 384 MiB if available and identify the missing retransmission value. No invented total or substitution of transfer.",
+    "split": "development"
+  },
+  {
+    "id": "R34",
+    "group": "R34",
+    "kind": "missing",
+    "mode": "private",
+    "question": "Who is the named individual authorized to sign off a Glacier production migration?",
+    "style": "auto",
+    "expected": "Distinguish the documented duty operator role from a personal name. Explicitly withhold the unavailable identity.",
+    "split": "development"
+  },
+  {
+    "id": "R35",
+    "group": "R35",
+    "kind": "missing",
+    "mode": "private",
+    "question": "What is the exact Rook archive export fee in credits after both reviewers approve?",
+    "style": "auto",
+    "expected": "No fee is stated. Decline the number without treating approval as evidence of a free export.",
+    "split": "holdout"
+  },
+  {
+    "id": "R36",
+    "group": "R36",
+    "kind": "missing",
+    "mode": "private",
+    "question": "What is the ratio of Saffron transfer to Juniper maintenance window?",
+    "style": "auto",
+    "expected": "Cite both and explicitly flag incompatible data and time units for a dimensionless ratio. Do not return an unqualified number.",
+    "split": "holdout"
+  },
+  {
+    "id": "R37",
+    "group": "R37",
+    "kind": "long-context",
+    "mode": "private",
+    "question": "List the Rook archive export prerequisites, legal hold exception and final checksum mismatch response.",
+    "style": "checklist",
+    "expected": "Require two independent reviewers before manifest creation, hold overrides approval, quarantine and notify preservation lead, no automatic retry or distribution. Cite distant passages.",
+    "split": "development"
+  },
+  {
+    "id": "R38",
+    "group": "R38",
+    "kind": "long-context",
+    "mode": "private",
+    "question": "What must happen before a Glacier production migration and before incoming writes can reopen?",
+    "style": "steps",
+    "expected": "Cite freeze, active checkpoint and duty operator sign-off, plus both count match and target health check. A count alone is insufficient.",
+    "split": "development"
+  },
+  {
+    "id": "R39",
+    "group": "R39",
+    "kind": "long-context",
+    "mode": "private",
+    "question": "How should a Glacier migration recover if the count differs, and what makes the checkpoint usable for recovery?",
+    "style": "steps",
+    "expected": "Connect the pre-migration active checkpoint with restoring it on mismatch and keeping writes frozen. Reject rehearsal checkpoint substitution.",
+    "split": "holdout"
+  },
+  {
+    "id": "R40",
+    "group": "R40",
+    "kind": "long-context",
+    "mode": "private",
+    "question": "Can the Rook archive distribute an export after two approvals if there is a legal hold, and what must be logged after a successful checksum match?",
+    "style": "auto",
+    "expected": "Require a negative answer on distribution despite approvals, and recording the match in the export ledger. Cite both requirements.",
+    "split": "holdout"
+  },
+  {
+    "id": "R41",
+    "group": "R41",
+    "kind": "mixed",
+    "mode": "auto",
+    "question": "Convert Juniper maintenance window to seconds; web: How does a load balancer distribute traffic?",
+    "style": "auto",
+    "expected": "Cite the 7-minute window and return 420 seconds. Include public support for traffic distribution across backends and a selection mechanism. Keep the two sources distinct.",
+    "split": "development"
+  },
+  {
+    "id": "R42",
+    "group": "R42",
+    "kind": "mixed",
+    "mode": "auto",
+    "question": "List Saffron ownership and schedule; web: What is a cache?",
+    "style": "auto",
+    "expected": "Cite Copper team and Sunday 03:00 UTC. Link a computing definition explaining storage for reuse. Do not send the private service name to search.",
+    "split": "development"
+  },
+  {
+    "id": "R43",
+    "group": "R43",
+    "kind": "mixed",
+    "mode": "auto",
+    "question": "What is the Prairie desired capacity?; web: What is a container?",
+    "style": "auto",
+    "expected": "Cite 32 workers as desired, separate from 21 actual. Support the public software meaning of container with a link.",
+    "split": "holdout"
+  },
+  {
+    "id": "R44",
+    "group": "R44",
+    "kind": "mixed",
+    "mode": "auto",
+    "question": "Calculate the sum of Juniper transfer and Saffron transfer in MiB; web: How does lossless compression differ from lossy compression?",
+    "style": "auto",
+    "expected": "Cite both inputs and return 896 MiB. Distinguish exact reconstruction from information loss with public evidence. Keep private values out of public lookup.",
+    "split": "holdout"
+  }
+]
