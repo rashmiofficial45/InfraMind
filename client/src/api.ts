@@ -54,6 +54,7 @@ export const json = (body: object, method = 'POST'): RequestInit => ({
 });
 
 type ChatEvent =
+  | { type: 'progress'; message: string }
   | ({ type: 'tool'; provider: string } & PublicLookup)
   | { type: 'sources'; sources: Evidence[] }
   | { type: 'citations'; tool?: ToolResult; citations: Citation[]; sources: Evidence[] }

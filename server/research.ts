@@ -37,9 +37,66 @@ export function rankedPassages(text: string, term: string, dimensions: string, c
   chosen.add(lines[at]);
   for (const part of dimensions.split(/,|\band\b/i).filter(Boolean).slice(0,4)) {
     const keys = tokens(part).filter(w=>w.length>3 && !/^(when|they|their|what|which)$/.test(w));
+    if (/\bwhen\b/i.test(part)) {
+      const timed = lines.find(s=>/\b(?:before|after|during|at runtime|ahead of time|prior to)\b/i.test(s) &&
+        /\b(?:execut\w*|running|runtime|translation|processing)\b/i.test(s));
+      if (timed) chosen.add(timed);
+    }
     const best = lines.map((s,i)=>({s,i,score:keys.filter(w=>tokens(s).some(t=>t.includes(w.slice(0,5)))).length}))
       .filter(x=>x.score).sort((a,b)=>b.score-a.score || Number(contains(b.s))-Number(contains(a.s)) || a.i-b.i)[0];
     if (best) chosen.add(best.s);
   }
   return [...chosen].slice(0,5);
+}
+
+// Only public article IDs are shared. A cancelled reader detaches without
+// aborting a request still needed by another reader.
+export function articleCache(capacity = 16, ttl = 120_000) {
+  const ready = new Map<string,{text:string; expires:number}>();
+  const pending = new Map<string,{promise:Promise<string>; readers:number; controller:AbortController}>();
+  return async (id:string, signal:AbortSignal, load:(signal:AbortSignal)=>Promise<string>)=>{
+    signal.throwIfAborted();
+    if (!/^[1-9]\d*$/.test(id)) throw new Error('Invalid article ID');
+    const cached = ready.get(id);
+    if (cached && cached.expires>Date.now()) return cached.text;
+    ready.delete(id);
+    let job = pending.get(id);
+    if (!job) {
+      if (pending.size>=capacity) return load(signal);
+      const controller = new AbortController();
+      const promise = load(controller.signal).then(text=>{
+        if (text && !controller.signal.aborted) {
+          if (ready.size>=capacity) ready.delete(ready.keys().next().value!);
+          ready.set(id,{text,expires:Date.now()+ttl});
+        }
+        return text;
+      }).finally(()=>{if (pending.get(id)?.controller===controller) pending.delete(id);});
+      job={controller,promise,readers:0};
+      pending.set(id,job);
+    }
+    job.readers++;
+    let cancel!:()=>void;
+    const abort = new Promise<never>((_,reject)=>{
+      cancel=()=>reject(signal.reason);
+      signal.addEventListener('abort',cancel,{once:true});
+    });
+    try { return await Promise.race([job.promise,abort]); }
+    finally {
+      signal.removeEventListener('abort',cancel);
+      if (!--job.readers && pending.get(id)===job) { pending.delete(id); job.controller.abort(); }
+    }
+  };
+}
+
+export function mechanismLines(text:string,query:string,title:string) {
+  const terms = (s:string)=>tokens(s).map(stem).filter(t=>t.length>2 && !/^(?:the|what|how|why|doe|are|and|from|that|they|with|form|explain|occur|have|work)$/.test(t));
+  const wanted = new Set(terms(query));
+  if (!terms(title).some(t=>wanted.has(t))) return [];
+  const lines=text.split(/\n+|(?<=[.!?])\s+(?=[A-Z])/).map(s=>s.trim());
+  return lines.flatMap((s,i)=>{
+    if (s.length<20 || s.length>480 || !/[.!?]$/.test(s) || !safePassage(s)) return [];
+    const shared=[...new Set(terms(s).filter(t=>wanted.has(t)))];
+    const causal=/\b(?:because|due to|results? (?:from|in)|caus(?:e[sd]?|ing)|formed by|leads? to|produced by|as a result|therefore|consequently)\b/i.test(s);
+    return shared.length && causal ? [{s,i,score:shared.length}] : [];
+  }).sort((a,b)=>b.score-a.score||a.i-b.i).slice(0,2).map(x=>x.s);
 }

@@ -141,6 +141,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
       await streamChat({ question: text, mode, style, conversationId: id, spaceId: space?._id, incidentId: incident?._id }, controller.signal, event => {
         if (event.type === 'tool') pending = { ...pending, sources: [], looking:
           (event.kind === 'location' ? 'Looking up a place with ' : 'Searching ') + event.provider + '…' };
+        if (event.type === 'progress' && !pending.answer) pending = { ...pending, looking: event.message };
         if (event.type === 'sources') pending = { ...pending, sources: event.sources };
         if (event.type === 'citations') {
           pending = { ...pending, looking: undefined, tool: event.tool, citations: event.citations, sources: event.sources };

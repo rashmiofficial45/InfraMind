@@ -12,7 +12,7 @@ const email = process.env.INFRAMIND_REPLAY_EMAIL;
 const password = process.env.INFRAMIND_REPLAY_PASSWORD;
 assert(email && password, 'Set the disposable account credentials in environment variables.');
 const suite = process.env.INFRAMIND_REPLAY_SUITE ?? 'original';
-assert(['original', 'unseen', 'research'].includes(suite));
+assert(['original', 'unseen', 'research', 'refinement'].includes(suite));
 const dataset = new URL(suite === 'original' ? './' : '../' + suite + '/', import.meta.url);
 const cases = JSON.parse(await readFile(new URL('./cases.json', dataset), 'utf8'));
 const files = new URL('./fixtures/', dataset);
@@ -69,12 +69,15 @@ try {
     const response = await request('/chat', 'POST', {
       question, mode, style, spaceId, conversationId: conversations[group],
     });
-    let done, error, firstTextMs;
+    let done, error, firstTextMs, firstEventMs, verifiedMs, streamed = '';
     if (response.ok && response.body) {
       const input = createInterface({ input: Readable.fromWeb(response.body), crlfDelay: Infinity });
       for await (const line of input) {
         if (!line.startsWith('data: ')) continue;
         const event = JSON.parse(line.slice(6));
+        firstEventMs ??= performance.now()-started;
+        if (event.type === 'citations' && (event.citations?.length || event.tool?.links?.length)) verifiedMs ??= performance.now()-started;
+        if (event.type === 'token') streamed += event.text;
         if (event.type === 'token') firstTextMs ??= performance.now() - started;
         if (event.type === 'done') done = event;
         if (event.type === 'error') error = event.code ?? 'STREAM_ERROR';
@@ -90,9 +93,9 @@ try {
         && citation.ranges.length > 0 && citation.ranges.every(range =>
           range.start >= 0 && range.end > range.start && range.end <= source.text.length);
     });
-    console.log(JSON.stringify({ controlled: process.env.INFRAMIND_CONTROLLED === '1', id: test.id, status: response.status, error, firstTextMs,
+    console.log(JSON.stringify({ controlled: process.env.INFRAMIND_CONTROLLED === '1', id: test.id, status: response.status, error, firstTextMs, firstEventMs, verifiedMs, streamMatches: done?.answer === streamed,
       validCitationRanges, citationCount: done?.citations?.length,
-      ...(suite === 'research' ? { quotes: done?.citations?.map(c => {
+      ...(done ? { quotes: done?.citations?.map(c => {
         const source = done.sources.find(s => s.id === c.sourceId);
         return c.ranges.map(r=>source?.text.slice(r.start,r.end));
       }) } : {}), elapsedMs: performance.now() - started, answer: done?.answer,

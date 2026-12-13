@@ -85,6 +85,11 @@ const lookupSchema = new Schema({
 }, { _id: false });
 
 const executionSchema = new Schema({
+  embeddingMs: Number,
+  generations: { type: [new Schema({
+    promptTokens: Number, tokens: Number, tokensPerSecond: Number,
+    modelLoadMs: Number, promptEvalMs: Number, generationMs: Number, firstTokenMs: Number,
+  }, { _id: false })], default: undefined },
   stages: [new Schema({ name: String, elapsedMs: Number }, { _id: false })],
   elapsedMs: Number, firstTextMs: Number, evidenceCount: Number,
   requestedParts: Number, coveredParts: Number, toolCalls: Number, model: String,

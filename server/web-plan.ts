@@ -33,6 +33,8 @@ const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) 
 export function technicalMatch(subject: string, title: string, text: string) {
   const stem = subject.replace(/e$/, '');
   const [noun, ...domain] = words(title);
+  if (noun === subject && /^(computer programming|data structure|abstract data type|operating system|software engineering|networking)$/.test(domain.join(' ')) &&
+      words(text.split('. ')[0]).includes(subject)) return true;
   if ([stem + 'ing',stem + 'ization',subject + 'ization'].includes(noun) &&
       /^(?:version control|computing|software|programming)$/.test(domain.join(' ')) &&
       words(text.slice(0,320)).some(w => w === noun || w === subject || w === subject+'s')) return true;

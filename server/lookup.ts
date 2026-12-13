@@ -1,11 +1,11 @@
-import { hasLabel, rankedPassages, safePassage, titleScore } from './research.js';
+import { articleCache, mechanismLines, hasLabel, rankedPassages, safePassage, titleScore } from './research.js';
 import { definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered } from './web-plan.js';
 import { z } from 'zod';
 import type { PublicLookup, ToolResult } from '../shared/lookup.js';
 import { offsetMinutes } from './calculation.js';
 import { HttpError } from './config.js';
 import type { GenerationMetrics, Ollama } from './ollama.js';
-import { layoutAnswer, maxSelections, selectionGoal, type Presentation } from './answer-layout.js';
+import { layoutAnswer, maxSelections, type Presentation } from './answer-layout.js';
 
 const places = z.object({ results: z.array(z.object({
   feature_code: z.string().optional(), name: z.string().trim().min(1), admin1: z.string().optional(), admin2: z.string().optional(),
@@ -130,9 +130,8 @@ async function search(query: string, signal: AbortSignal, key?: string, enrich?:
 // A single batched request checks conventional technical article titles.
 // Resolve MediaWiki aliases internally. Never follow an outbound redirect.
 async function technicalDefinitions(subject: string, signal: AbortSignal): Promise<Finding[]> {
-  const qualifiers = ['computing','computer science','computer programming','programming','networking','software engineering'];
-  const titles = [...qualifiers.map(q=>subject+' ('+q+')'),
-    ...['computer','network','database','communication'].map(q=>q+' '+subject)];
+  const qualifiers = ['computing','computer science','computer programming','programming','networking','software engineering','data structure','abstract data type','software','operating system'];
+  const titles = qualifiers.map(q=>subject+' ('+q+')');
   const data = await get('https://en.wikipedia.org/w/api.php',{
     action:'query',titles:titles.join('|'),prop:'extracts',exintro:'1',explaintext:'1',
     exlimit:'10',exchars:'650',format:'json',formatversion:'2',redirects:'1',
@@ -146,8 +145,8 @@ async function technicalDefinitions(subject: string, signal: AbortSignal): Promi
     if (!p.pageid || !first || !safePassage(text) || /may (?:also )?refer to:/i.test(text)) return [];
     const title = p.title.toLowerCase();
     const label = title.split(' (')[0];
-    if (!titles.includes(title) && !(label===subject && /\((operating system|data structure|abstract data type|computer networking)\)$/.test(title))) return [];
-    if (!hasLabel(first.toLowerCase(),subject) || !/\b(is|refers to|means|represents|symbolizes)\b/i.test(first)) return [];
+    if (!titles.includes(title) && !technicalMatch(subject,p.title,text) && !(label===subject && /\((operating system|data structure|abstract data type|computer networking)\)$/.test(title))) return [];
+    if (!hasLabel(first.toLowerCase(),subject) || !/\b(is|are|refers to|means|represents|symbolizes)\b/i.test(first)) return [];
     return [{title:p.title,url:'https://en.wikipedia.org/?curid='+p.pageid,text}];
   }).sort((a,b)=>Number(b.title.toLowerCase().startsWith(subject+' ('))-Number(a.title.toLowerCase().startsWith(subject+' (')));
 }
@@ -270,7 +269,9 @@ async function comparePlaces(call: PublicLookup, tool: ToolResult, signal: Abort
   return { tool, modelUsed: undefined, metrics: undefined, requests, answer: [body, ...details].filter(Boolean).join('\n\n') };
 }
 
-export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Ollama, key?: string, presentation?: Presentation, options: { technical?: boolean; cache?: ReturnType<typeof guestPlaces>; observe?: (stage: string, start: number) => void } = {}) {
+const readArticle = articleCache();
+
+export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Ollama, key?: string, presentation?: Presentation, options: { progress?: () => Promise<void>; technical?: boolean; cache?: ReturnType<typeof guestPlaces>; observe?: (stage: string, start: number) => void } = {}) {
   const started = performance.now();
   const tool: ToolResult = { ...call, provider: provider(call.kind, key), status: 'empty', links: [] };
   if (call.kind === 'location' && call.places) return comparePlaces(call, tool, signal, presentation, options.cache);
@@ -279,6 +280,8 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
   let requests = 1;
   let hits: Finding[] = [];
   const plan = webPlan(call.query, options.technical);
+  const mechanism = /^(?:explain )?(?:why|how)\b/i.test(call.query) && !plan.terms && !plan.focus;
+  options.observe?.('Public query planning',started);
   if (!key && call.kind === 'web' && /\b(?:latest|right now|today|live price|current (?:price|weather|version))\b/i.test(call.query)) {
     return { answer:'This reference provider cannot verify a live value. Check a current primary source.', tool, requests:0 };
   }
@@ -290,20 +293,22 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
       .sort((a,b)=>b.score-a.score);
     const candidate = scored.find(({p,score}) => score && !/may (?:also )?refer to:/i.test(p.text))?.p ??
       (/^[A-Z] /.test(term) ? pages.find(p => !/wildcard|list of/i.test(p.title)) : undefined);
-    if (!candidate || (candidate.text && !plan.cause && !/^[A-Z] /.test(term) &&
+    if (!candidate || (!mechanism && candidate.text && !plan.cause && !/^[A-Z] /.test(term) &&
         (!plan.dimensions || dimensionsCovered(plan.dimensions,candidate.text)))) return pages;
     const id = new URL(candidate.url).searchParams.get('curid')!;
     let task = inflight.get(id);
     if (!task) {
       const start = performance.now();
-      requests++;
-      task = get('https://en.wikipedia.org/w/api.php', {
+      task = readArticle(id,signal,async sharedSignal=>{
+        requests++;
+        return get('https://en.wikipedia.org/w/api.php', {
         action:'query',pageids:id,prop:'extracts',explaintext:'1',format:'json',formatversion:'2',
-      },signal).then(raw => {
+      },sharedSignal).then(raw => {
         const page = z.object({query:z.object({pages:z.array(z.object({
           pageid:z.number(),extract:z.string().optional(),
         }))})}).parse(raw).query.pages.find(p=>String(p.pageid)===id);
         return page?.extract ?? '';
+      });
       }).catch(()=> '').finally(()=>options.observe?.('Article retrieval',start));
       inflight.set(id,task);
     }
@@ -311,12 +316,13 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
     signal.throwIfAborted();
     if (!article || /may (?:also )?refer to:/i.test(article.slice(0,200))) return pages;
     const ranking = performance.now();
-    const passages = rankedPassages(article,term,plan.dimensions ?? '',plan.cause);
+    const passages = mechanism ? mechanismLines(article,call.query,candidate.title) : rankedPassages(article,term,plan.dimensions ?? '',plan.cause);
     const lead = publicSentences(plain(article.split('\n')[0])).slice(0,2);
     const same = titleScore(term,candidate.title,technical) >= 8;
     const selected = [...new Set([...(same ? lead : []), ...passages])].filter(safePassage);
     options.observe?.('Passage ranking and deduplication',ranking);
-    if (selected.length) candidate.text = selected.join(' ');
+    if (selected.length && !mechanism) candidate.text = selected.join(' ');
+    if (mechanism && passages.length) candidate.text = [...new Set([...lead.slice(0,1),...passages,...publicSentences(candidate.text)])].join(' ');
     return pages;
   };
   let sides: { term: string; urls: Set<string> }[] = [];
@@ -335,6 +341,18 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         signal.throwIfAborted();
         if (batches.every(batch => batch.status === 'rejected')) throw new Error('Search unavailable');
         const results = batches.map(batch => batch.status === 'fulfilled' ? batch.value : []);
+        if (!key && !plan.cause) {
+          // One additional search for the first missing side only. Keep the
+          // original subject checks even when the provider resolves an alias.
+          const missing = terms.findIndex((term,i)=>!results[i].some(h=>subjectMatch(term,h.title,h.text)));
+          if (missing>=0 && (/^[A-Z]{2,8}$/.test(terms[missing]) || plan.dimensions)) {
+            requests++;
+            const query = terms[missing]+' '+(plan.dimensions || 'definition');
+            const extra = await search(query,signal,undefined,enrich(terms[missing])).catch(()=>[]);
+            signal.throwIfAborted();
+            results[missing].push(...extra);
+          }
+        }
         sides = terms.map((term, index) => {
           const matches = results[index].filter(hit => subjectMatch(term, hit.title, hit.text))
             .sort((a,b) => Number(topic(b.title) === topic(term)) - Number(topic(a.title) === topic(term)));
@@ -365,6 +383,10 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
           .slice(0, 2).map(hit => [hit.url, hit] as const))).values()];
       } else {
         hits = await search(plan.queries[0], signal, key, plan.subject ? enrich(plan.subject,true) : undefined);
+        if (mechanism && !key) {
+          const best = hits.find(h=>mechanismLines(h.text,call.query,h.title).length);
+          if (!best && hits.length) await enrich(hits[0].title)(hits);
+        }
         if (key) {
           const trusted = (hit: Finding) => Number(/(^|\.)(?:ietf\.org|rfc-editor\.org|developer\.mozilla\.org|w3\.org|docs\.python\.org)$/.test(new URL(hit.url).hostname));
           hits.sort((a,b) => trusted(b) - trusted(a));
@@ -392,9 +414,34 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
     if (presentation) tool.markdown = true;
     tool.links = matches.map(({ title, url }) => ({ title, url }));
   } else if (hits.length) {
-    const lines = sides.length ? hits.flatMap((hit, source) =>
+    const extraction = performance.now();
+    let lines = sides.length ? hits.flatMap((hit, source) =>
       publicSentences(hit.text).slice(0, plan.dimensions || plan.cause ? 5 : 3).map(text => ({ source, text })))
       : publicLines(hits, plan.focus ?? call.query, !key);
+    options.observe?.('Public evidence extraction',extraction);
+    const compression = performance.now();
+    if (!key && !sides.length && lines.length>5) {
+      // Preserve one candidate per source, then fill in provider rank order.
+      const first = new Set(lines.filter((l,i)=>lines.findIndex(v=>v.source===l.source)===i));
+      for (const l of lines) if (first.size<5) first.add(l);
+      lines = lines.filter(l=>first.has(l));
+    }
+    options.observe?.('Evidence compression',compression);
+    if (mechanism && !key && presentation && !/\b(and|or|not|never|except|without|compare)\b/i.test(call.query)) {
+      const simple = /^(?:how|why) (?:do|does) (?:the |an? )?([a-z -]+?) (?:form|occur|work)\??$/i.exec(call.query);
+      const hit = simple && hits.find(h=>topic(h.title).replace(/s$/,'')===topic(simple[1]).replace(/s$/,''));
+      if (hit) {
+        const support = mechanismLines(hit.text,call.query,hit.title);
+        if (support.length && support.every(s=>topic(s).includes(topic(hit.title)))) {
+          const {title,url}=hit;
+          tool.links=[{title,url}];
+          tool.status='found';
+          tool.markdown=true;
+          const parts=support.map(s=>({excerpt:literal(s),source:title,handle:'',block:false}));
+          return {answer:layoutAnswer(parts,{...presentation,title}).trim(),tool,modelUsed,metrics,requests};
+        }
+      }
+    }
     const lead = lines[0];
     if (!key && presentation && lead && /^(?:what is|define) (?:an? )?[\w -]+[?.!]*$/i.test(call.query) &&
         !/\b(and|why|how|or|latest|current|today)\b/i.test(call.query) &&
@@ -416,9 +463,11 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
       return { answer: lead.text, tool, requests };
     }
     if (lines.length) {
-      const prompt = (sides.length ? 'Select both subjects, including distinguishing properties and requested dimensions. ' : '') + 'Question: ' + JSON.stringify(call.query) + (presentation ? '\n' + selectionGoal(presentation) : '') +
-        '\nSource titles: ' + JSON.stringify(hits.map(h => h.title)) +
-        '\nEvidence lines:\n' + lines.map((line, i) => (i + 1) + ' [source ' + line.source + ']. ' + JSON.stringify(line.text)).join('\n');
+      const prompt = 'Question: ' + JSON.stringify(call.query) +
+        (sides.length ? '\nCover every subject and dimension.' : '') +
+        (presentation?.style === 'direct' ? '\nDirect answer.' : '') +
+        '\nSources: '+JSON.stringify(hits.map(h=>h.title))+
+        '\nEvidence lines:\n'+lines.map((l,i)=>(i+1)+' ['+l.source+'] '+JSON.stringify(l.text)).join('\n');
       let raw = '';
       const definitions = sides.map(side => lines.find(l => side.urls.has(hits[l.source].url)));
       const explicit = !key && !plan.cause && !plan.dimensions && plan.terms &&
@@ -430,7 +479,15 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         });
       const pair = !key && !plan.cause && !plan.dimensions && plan.terms && definitions.every(Boolean) &&
         definitions[0]?.source !== definitions[1]?.source && definitionPair(plan.terms, definitions.map(d => d!.text));
-      if (explicit && !pair) {
+      const covered = !key && !plan.cause && plan.dimensions && /,|\band\b/i.test(plan.dimensions) &&
+        new Set(definitions.map(d=>d?.source)).size===sides.length && definitions.every((d,i)=>{
+        if (!d || !subjectMatch(sides[i].term,hits[d.source].title,d.text)) return false;
+        return dimensionsCovered(plan.dimensions!,lines.filter(l=>l.source===d.source).map(l=>l.text).join(' '));
+      });
+      const ids = lines.flatMap((l,i)=>definitions.some(d=>d?.source===l.source) ? [i+1] : []);
+      if (covered && ids.length<=maxSelections) {
+        raw = JSON.stringify({lines:ids});
+      } else if (explicit && !pair) {
         raw = JSON.stringify({lines:[...new Set(definitions.flatMap(d=>lines.flatMap((l,i)=>
           l.source===d!.source ? [i+1] : []).slice(0,2)))].slice(0,maxSelections)});
       } else if (pair) {
@@ -446,16 +503,19 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         metrics = await ai.exclusive(async () => {
           options.observe?.('Web model queue', queued);
           const start = performance.now();
-          const result = await ai.generate(prompt, async part => { raw += part; }, signal, 'lines');
+          await options.progress?.();
+          const result = await ai.generate(prompt, async part => { raw += part; }, signal, 'web-lines');
           options.observe?.('Web evidence selection', start);
           return result;
         }, signal);
       }
+      const validation = performance.now();
       const selected = z.object({ lines: z.array(z.number().int().min(1).max(lines.length)).max(maxSelections) });
       let parsed;
       try { parsed = selected.parse(JSON.parse(raw)); }
       catch { throw new HttpError(502, 'Could not verify the public search answer. Try again.', 'INVALID_TOOL_RESULT'); }
       const excerpts = [...new Set(parsed.lines)].map(id => lines[id - 1]);
+      options.observe?.('Public selection validation',validation);
       // A selected side may omit its counterpart. Restore only an explicit
       // definition from a matching title and still verify the requested property.
       if (excerpts.length && !key && !plan.cause) definitions.forEach((d,i)=>{
