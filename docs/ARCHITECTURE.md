@@ -125,3 +125,9 @@ flowchart LR
   Queue --> Models[Ollama container and model volume]
   App -->|Opted-in public query| Public[Configured lookup provider]
 ```
+
+## 2.3 staging candidate
+
+The authenticated workflow records per-call generation counters and timings on each completed turn. The browser receives a progress event when model selection starts. Only validated excerpts enter answer tokens. A complete private result can stream before a slower independent public lookup. The final event includes combined citations and text and the database receives one turn. Cancellation may leave an already displayed prefix without a saved turn.
+
+The [disagreement check](../server/disagreement.ts) handles explicit scoped property statements in authorized passages. It has no access to unrelated documents. Unresolved alternatives keep their citations and return partial. [Public lookup](../server/lookup.ts) can retry one missing comparison subject and check qualified technical titles. Only numeric Wikipedia article bodies share a process cache (16 entries, two minutes, up to 256 KB network payload each). Concurrent readers share the pending load until the last reader cancels. No private query, embedding or generated answer cache. See [measurement limits](OPTIMIZATION_2_3.md).
