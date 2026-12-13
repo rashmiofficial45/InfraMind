@@ -1,0 +1,55 @@
+group	n	total_ms	answer_ms	event_ms	verified_ms	calls	prompt	output	provider_calls	markers	bad_ranges	stream_mismatches	failed	model_first_ms	load_ms	prefill_ms	decode_ms	embedding_ms
+all	12	32823.67/60785.74/113355.59	30461.53/47057.38/113347.61	95.3/380.39/752.73	36350.09/113347.6/113347.6	10	4883	86	10	9	0	0	0	32828.79/44915.16/111036.76	1.93/2.61/3.82	32779.56/44866.25/110978.46	1892.59/3632.66/5983.45	159.6/710.61/710.61
+transfer	12	32823.67/60785.74/113355.59	30461.53/47057.38/113347.61	95.3/380.39/752.73	36350.09/113347.6/113347.6	10	4883	86	10	9	0	0	0	32828.79/44915.16/111036.76	1.93/2.61/3.82	32779.56/44866.25/110978.46	1892.59/3632.66/5983.45	159.6/710.61/710.61
+transfer-chat	9	35543.61/113355.59/113355.59	34644.26/113347.61/113347.61	17.34/192.5/192.5	42847.5/113347.6/113347.6	10	4883	86	10	8	0	0	0	32828.79/44915.16/111036.76	1.93/2.61/3.82	32779.56/44866.25/110978.46	1892.59/3632.66/5983.45	144.0/171.77/171.77
+path-balanced	8	35096.67/113355.59/113355.59	35088.98/113347.61/113347.61	17.78/192.5/192.5	44952.43/113347.6/113347.6	9	4401	64	8	7	0	0	0	32785.46/111036.76/111036.76	2.08/3.82/3.82	32737.76/110978.46/110978.46	1835.59/3632.66/3632.66	145.71/171.77/171.77
+path-deep	1	47217.34/47217.34/47217.34	86.91/86.91/86.91	10.52/10.52/10.52	86.9/86.9/86.9	1	482	22	2	1	0	0	0	39960.66/39960.66/39960.66	1.54/1.54/1.54	39916.53/39916.53/39916.53	5983.45/5983.45/5983.45	57.23/57.23/57.23
+transfer-nochat	3	381.92/761.43/761.43	380.41/752.76/752.76	380.39/752.73/752.73	361.63/361.63/361.63	0	0	0	0	1	0	0	0	-	-	-	-	327.49/710.61/710.61
+path-fast	3	381.92/761.43/761.43	380.41/752.76/752.76	380.39/752.73/752.73	361.63/361.63/361.63	0	0	0	0	1	0	0	0	-	-	-	-	327.49/710.61/710.61
+group	stage	observations	elapsed_ms
+path-fast	Intent, decomposition and routing	3	0/0/0
+path-fast	Admission and queue	3	0/0/0
+path-fast	Context and query planning	3	0/0/0
+path-fast	Document retrieval	3	335/718/718
+path-fast	Evidence selection	3	18/29/29
+path-fast	Citation verification and rendering	1	1/1/1
+path-balanced	Intent, decomposition and routing	8	0.0/0/0
+path-balanced	Public query planning	5	0/0/0
+path-balanced	Balanced research	1	1422/1422/1422
+path-balanced	Provider request and filtering	5	1032/1423/1423
+path-balanced	Public evidence extraction	5	0/0/0
+path-balanced	Evidence compression	5	1/2/2
+path-balanced	Web model queue	5	0/0/0
+path-balanced	Web evidence selection	5	29842/34087/34087
+path-balanced	Public selection validation	5	0/1/1
+path-balanced	Public lookup	5	34622/60753/60753
+path-balanced	Article retrieval	1	350/350/350
+path-balanced	Passage ranking and deduplication	1	1/1/1
+path-balanced	Admission and queue	4	0.0/1/1
+path-balanced	Context and query planning	4	0.0/0/0
+path-balanced	Document retrieval	4	151.0/178/178
+path-balanced	Evidence selection	4	14.5/23/23
+path-balanced	Model evidence selection	4	44777.5/113155/113155
+path-balanced	Citation verification and rendering	4	1.0/5/5
+path-balanced	Document dependency wait	1	42047/42047/42047
+path-deep	Intent, decomposition and routing	1	0/0/0
+path-deep	Admission and queue	1	0/0/0
+path-deep	Context and query planning	1	0/0/0
+path-deep	Public query planning	1	0/0/0
+path-deep	Document retrieval	1	63/63/63
+path-deep	Evidence selection	1	7/7/7
+path-deep	Citation verification and rendering	1	1/1/1
+path-deep	Deep research	1	498/498/498
+path-deep	Provider request and filtering	1	1232/1232/1232
+path-deep	Public evidence extraction	1	0/0/0
+path-deep	Evidence compression	1	1/1/1
+path-deep	Document dependency wait	1	0/0/0
+path-deep	Web model queue	1	0/0/0
+path-deep	Web evidence selection	1	45945/45945/45945
+path-deep	Public selection validation	1	0/0/0
+path-deep	Public lookup	1	47178/47178/47178
+available_MiB	239	minimum	3738.65
+service	samples	cpu_pct_one_core	memory_MiB	peak_MiB
+ollama	239	135.95/151.05/151.99	5782.53/5799.94/5808.13	5858.3
+app	239	0.14/0.36/4.62	208.5/225.7/227.9	231.6
+db	239	0.46/0.94/1.04	318.6/319.3/319.5	319.6

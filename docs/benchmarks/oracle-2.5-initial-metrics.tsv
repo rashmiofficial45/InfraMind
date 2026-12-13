@@ -1,0 +1,157 @@
+group	n	total_ms	answer_ms	event_ms	verified_ms	calls	prompt	output	provider_calls	markers	bad_ranges	stream_mismatches	failed	model_first_ms	load_ms	prefill_ms	decode_ms	embedding_ms
+all	374	287.86/14593.82/44246.86	210.68/12106.29/44228.89	73.52/316.58/1344.66	242.79/2048.02/44536.34	21	7440	194	268	329	0	0	1	27075.07/44255.3/45423.63	1.98/3.43/4.22	27027.78/44212.59/45378.07	1993.73/3821.16/4165.99	100.45/253.6/305.36
+original	60	286.14/29982.91/44561.04	255.31/29956.02/44536.35	153.6/321.14/415.08	272.01/30935.41/46289.43	7	3154	64	38	71	0	0	0	40122.25/53152.77/53152.77	1.97/4.23/4.23	40074.99/53112.72/53112.72	1993.73/3406.2/3406.2	129.94/305.36/449.22
+original-doc	38	271.92/30999.12/46318.07	245.42/30935.42/46289.44	184.08/369.31/415.08	265.89/30935.41/46289.43	6	2672	51	0	71	0	0	0	36304.95/53152.77/53152.77	1.98/4.23/4.23	36266.89/53112.72/53112.72	1917.63/3406.2/3406.2	125.19/290.88/318.52
+original-doc-nochat	32	236.79/437.97/499.53	201.83/369.33/415.13	201.81/369.31/415.08	244.81/383.64/415.11	0	0	0	0	57	0	0	0	-	-	-	-	140.27/290.88/318.52
+path-fast	320	223.72/739.63/12517.38	163.04/652.49/12106.29	84.23/321.52/14024.75	193.37/652.47/12106.28	0	0	0	153	310	0	0	0	-	-	-	-	99.0/253.6/290.88
+original-doc-chat	6	37780.08/56785.65/56785.65	37735.89/56609.62/56609.62	162.42/184.15/184.15	37735.87/56609.61/56609.61	6	2672	51	0	14	0	0	0	36304.95/53152.77/53152.77	1.98/4.23/4.23	36266.89/53112.72/53112.72	1917.63/3406.2/3406.2	112.89/148.73/148.73
+path-balanced	43	1990.28/44561.04/50226.9	1914.49/44536.35/50215.92	13.53/181.27/184.15	1551.62/46289.43/56609.61	18	6700	165	84	18	0	0	0	28647.23/45423.63/53152.77	2.0/4.22/4.23	28597.71/45378.07/53112.72	2139.24/3821.16/4165.99	132.12/206.01/449.22
+original-location	12	158.29/509.26/606.02	148.95/499.19/600.76	15.28/91.31/98.51	149.14/499.18/600.75	0	0	0	14	0	0	0	0	-	-	-	-	80.53/80.53/80.53
+original-location-nochat	12	158.29/509.26/606.02	148.95/499.19/600.76	15.28/91.31/98.51	149.14/499.18/600.75	0	0	0	14	0	0	0	0	-	-	-	-	80.53/80.53/80.53
+original-web	10	1562.16/44246.86/59764.13	1545.19/44228.89/59741.86	34.2/557.04/58035.12	1545.18/44228.88/59741.85	1	482	13	24	0	0	0	0	40122.25/40122.25/40122.25	1.55/1.55/1.55	40074.99/40074.99/40074.99	3257.13/3257.13/3257.13	304.85/449.22/449.22
+original-web-nochat	9	1421.1/59764.13/59764.13	1404.37/59741.86/59741.86	42.17/58035.12/58035.12	1404.36/59741.85/59741.85	0	0	0	23	0	0	0	0	-	-	-	-	304.85/449.22/449.22
+original-web-chat	1	44246.86/44246.86/44246.86	44228.89/44228.89/44228.89	26.24/26.24/26.24	44228.88/44228.88/44228.88	1	482	13	1	0	0	0	0	40122.25/40122.25/40122.25	1.55/1.55/1.55	40074.99/40074.99/40074.99	3257.13/3257.13/3257.13	-
+path-deep	10	1715.34/26617.46/31261.76	1704.21/26609.04/31250.54	14.2/21.66/42.17	1695.01/31250.53/31250.53	3	740	29	31	1	0	0	0	23743.61/23984.49/23984.49	1.68/2.31/2.31	23683.67/23942.65/23942.65	1309.39/5237.11/5237.11	52.07/52.07/52.07
+refinement	14	118.74/986.2/1073.55	110.88/981.61/1069.73	80.07/101.69/120.0	110.88/981.6/1069.72	0	0	0	13	16	0	0	0	-	-	-	-	63.4/85.37/85.37
+refinement-conflict	8	98.94/128.37/128.37	93.62/120.04/120.04	93.6/120.0/120.0	93.62/120.03/120.03	0	0	0	0	16	0	0	0	-	-	-	-	63.4/85.37/85.37
+refinement-conflict-nochat	8	98.94/128.37/128.37	93.62/120.04/120.04	93.6/120.0/120.0	93.62/120.03/120.03	0	0	0	0	16	0	0	0	-	-	-	-	63.4/85.37/85.37
+refinement-difficult	6	857.33/1073.55/1073.55	853.39/1069.73/1069.73	11.5/15.46/15.46	853.38/1069.72/1069.72	0	0	0	13	0	0	0	0	-	-	-	-	-
+refinement-difficult-nochat	6	857.33/1073.55/1073.55	853.39/1069.73/1069.73	11.5/15.46/15.46	853.38/1069.72/1069.72	0	0	0	13	0	0	0	0	-	-	-	-	-
+research	166	352.44/1208.11/54117.84	150.67/1185.84/54112.74	21.33/261.03/53055.18	170.94/1185.83/54112.73	3	778	42	132	132	0	0	0	17502.15/31812.76/31812.76	2.39/3.43/3.43	17468.7/31769.94/31769.94	3085.7/3821.16/3821.16	66.97/143.72/247.03
+research-W	60	503.42/2141.85/21560.3	497.72/2133.65/21554.45	10.87/22.54/29.05	499.3/14589.58/37584.45	3	778	42	97	0	0	0	0	17502.15/31812.76/31812.76	2.39/3.43/3.43	17468.7/31769.94/31769.94	3085.7/3821.16/3821.16	-
+research-W-nochat	57	469.87/1198.43/14593.82	465.74/1185.84/14589.59	10.82/24.45/14024.75	497.33/1185.83/14589.58	0	0	0	88	0	0	0	0	-	-	-	-	-
+research-W-chat	3	21560.3/37592.48/37592.48	21554.45/37584.46/37584.46	12.07/13.34/13.34	21554.44/37584.45/37584.45	3	778	42	9	0	0	0	0	17502.15/31812.76/31812.76	2.39/3.43/3.43	17468.7/31769.94/31769.94	3085.7/3821.16/3821.16	-
+research-M	30	357.45/1208.11/12517.38	109.21/325.27/12106.29	10.84/18.02/12019.54	109.2/325.26/12106.28	0	0	0	35	40	0	0	0	-	-	-	-	68.89/114.5/278.84
+research-M-nochat	30	357.45/1208.11/12517.38	109.21/325.27/12106.29	10.84/18.02/12019.54	109.2/325.26/12106.28	0	0	0	35	40	0	0	0	-	-	-	-	68.89/114.5/278.84
+research-D	30	146.42/328.68/54117.84	139.94/323.06/54112.74	139.92/323.03/54112.71	142.59/378.35/54112.73	0	0	0	0	52	0	0	0	-	-	-	-	76.95/238.35/247.03
+research-D-nochat	30	146.42/328.68/54117.84	139.94/323.06/54112.74	139.92/323.03/54112.71	142.59/378.35/54112.73	0	0	0	0	52	0	0	0	-	-	-	-	76.95/238.35/247.03
+research-S	40	90.53/372.23/59095.7	81.96/366.41/59089.12	81.94/366.39/59089.1	81.95/366.41/59089.11	0	0	0	0	40	0	0	0	-	-	-	-	58.2/99.38/114.23
+research-S-nochat	40	90.53/372.23/59095.7	81.96/366.41/59089.12	81.94/366.39/59089.1	81.95/366.41/59089.11	0	0	0	0	40	0	0	0	-	-	-	-	58.2/99.38/114.23
+research-A	6	81.6/60026.68/60026.68	74.33/60022.81/60022.81	74.31/60022.79/60022.79	-	0	0	0	0	0	0	0	0	-	-	-	-	59.45/84.54/84.54
+research-A-nochat	6	81.6/60026.68/60026.68	74.33/60022.81/60022.81	74.31/60022.79/60022.79	-	0	0	0	0	0	0	0	0	-	-	-	-	59.45/84.54/84.54
+unseen	45	222.35/1358.4/39144.15	207.43/991.49/39139.59	197.3/406.8/39139.58	207.95/652.47/1344.7	1	191	5	17	59	0	0	1	15814.76/15814.76/15814.76	2.5/2.5/2.5	15754.04/15754.04/15754.04	1010.08/1010.08/1010.08	168.68/253.6/348.52
+unseen-nochat	44	218.59/996.4/39144.15	208.84/991.49/39139.59	198.18/406.8/39139.58	208.39/652.47/1344.7	0	0	0	15	58	0	0	1	-	-	-	-	168.78/253.6/348.52
+unseen-chat	1	17811.91/17811.91/17811.91	147.01/147.01/147.01	10.19/10.19/10.19	147.0/147.0/147.0	1	191	5	2	1	0	0	0	15814.76/15814.76/15814.76	2.5/2.5/2.5	15754.04/15754.04/15754.04	1010.08/1010.08/1010.08	114.41/114.41/114.41
+path-unclassified	1	7.6/7.6/7.6	-	-	-	0	0	0	0	0	0	0	1	-	-	-	-	-
+guest	45	191.38/753.15/6461.58	131.38/752.62/6395.23	-	-	0	0	0	12	0	0	0	0	-	-	-	-	116.95/241.89/288.6
+guest-nochat	45	191.38/753.15/6461.58	131.38/752.62/6395.23	-	-	0	0	0	12	0	0	0	0	-	-	-	-	116.95/241.89/288.6
+adaptive-development	22	435.56/28736.06/31261.76	319.27/28729.91/31250.54	15.93/306.87/316.97	311.94/2048.02/31250.53	5	1625	40	27	27	0	0	0	23984.49/36336.11/36336.11	2.31/2.79/2.79	23942.65/36303.83/36303.83	1296.85/5237.11/5237.11	125.37/271.07/283.82
+adaptive	44	682.67/31261.76/36549.7	448.11/31250.54/36106.33	15.93/316.97/390.16	390.18/31250.53/36106.32	10	3317	83	56	51	0	0	0	25012.66/36336.11/45423.63	1.7/2.45/2.79	24968.81/36303.83/45378.07	1303.12/4165.99/5237.11	165.52/283.82/326.7
+adaptive-nochat	34	329.74/1739.8/2053.31	293.67/1733.7/2048.06	68.01/321.52/539.09	316.99/1914.48/2048.02	0	0	0	36	51	0	0	0	-	-	-	-	165.52/283.82/326.7
+adaptive-chat	10	29212.05/38219.98/50226.9	29205.9/38213.57/50215.92	12.84/14.44/18.6	33322.5/50215.91/50215.91	10	3317	83	20	0	0	0	0	25012.66/36336.11/45423.63	1.7/2.45/2.79	24968.81/36303.83/45378.07	1303.12/4165.99/5237.11	-
+adaptive-holdout	22	953.65/35399.78/36549.7	676.26/35394.48/36106.33	16.85/390.16/539.09	813.4/36106.32/50215.91	5	1692	43	29	24	0	0	0	27075.07/45423.63/45423.63	1.68/2.02/2.02	27027.78/45378.07/45378.07	2284.76/4165.99/4165.99	219.24/326.7/483.92
+group	stage	observations	elapsed_ms
+original-web	Intent, decomposition and routing	10	0.0/0/0
+original-web	Public query planning	10	0.0/0/0
+original-web	Article retrieval	6	823.0/899/899
+original-web	Passage ranking and deduplication	6	3.0/19/19
+original-web	Balanced research	5	1270/1940/1940
+original-web	Provider request and filtering	8	1041.5/1946/1946
+original-web	Public evidence extraction	8	0.0/1/1
+original-web	Evidence compression	5	0/7/7
+original-web	Public selection validation	5	1/1/1
+original-web	Public lookup	10	1494.5/1951/44204
+original-web	Web model queue	1	0/0/0
+original-web	Web evidence selection	1	43381/43381/43381
+original-web	Deep research	2	1681.0/1727/1727
+original-web	Admission and queue	2	0.0/0/0
+original-web	Context and query planning	2	0.0/0/0
+original-web	Document retrieval	2	343.5/520/520
+original-web	Evidence selection	2	0.0/0/0
+research-W	Intent, decomposition and routing	60	0.0/0/0
+research-W	Public query planning	60	0.0/0/0
+research-W	Provider request and filtering	51	438/1046/1260
+research-W	Public lookup	60	463.5/1168/2113
+research-W	Public evidence extraction	25	0/0/1
+research-W	Evidence compression	24	0.0/0/1
+research-W	Web model queue	3	0/0/0
+research-W	Web evidence selection	3	20589/35634/35634
+research-W	Public selection validation	24	0.0/1/1
+research-W	Article retrieval	8	694.5/842/842
+research-W	Balanced research	8	1048.5/2105/2105
+research-W	Passage ranking and deduplication	3	6/14/14
+refinement-difficult	Intent, decomposition and routing	6	0.0/0/0
+refinement-difficult	Public query planning	6	0.0/0/0
+refinement-difficult	Balanced research	5	722/965/965
+refinement-difficult	Provider request and filtering	2	729.0/933/933
+refinement-difficult	Public evidence extraction	2	1.5/2/2
+refinement-difficult	Evidence compression	2	0.0/0/0
+refinement-difficult	Public selection validation	2	0.5/1/1
+refinement-difficult	Public lookup	6	831.0/1053/1053
+refinement-difficult	Article retrieval	4	350.5/598/598
+refinement-difficult	Deep research	1	1050/1050/1050
+adaptive	Intent, decomposition and routing	44	0.0/0/0
+adaptive	Public query planning	28	0.0/0/0
+adaptive	Article retrieval	19	595/862/968
+adaptive	Deep research	6	1599.0/1998/1998
+adaptive	Public lookup	28	1676.0/35374/38192
+adaptive	Provider request and filtering	15	1526/2001/2025
+adaptive	Public evidence extraction	13	0/1/2
+adaptive	Evidence compression	13	1/2/2
+adaptive	Web model queue	10	0.0/0/0
+adaptive	Web evidence selection	10	27599.5/37355/49591
+adaptive	Public selection validation	13	0/1/3
+adaptive	Balanced research	9	1183/2024/2024
+adaptive	Passage ranking and deduplication	7	7/14/14
+adaptive	Admission and queue	20	0.0/0/0
+adaptive	Context and query planning	20	0.0/0/0
+adaptive	Document retrieval	20	170.5/294/331
+adaptive	Evidence selection	12	16.0/36/66
+adaptive	Citation verification and rendering	11	2/5/8
+adaptive	Calculation and citation verification	8	16.5/36/36
+path-fast	Intent, decomposition and routing	320	0.0/0/0
+path-fast	Admission and queue	237	0/0/0
+path-fast	Context and query planning	237	0/0/0
+path-fast	Document retrieval	225	105/261/325
+path-fast	Evidence selection	179	5/25/35
+path-fast	Citation verification and rendering	153	1/5/7
+path-fast	Calculation and citation verification	58	13.5/31/39
+path-fast	Public query planning	113	0/0/0
+path-fast	Provider request and filtering	104	353.0/729/1046
+path-fast	Public lookup	123	348/730/978
+path-fast	Article retrieval	1	817/817/817
+path-fast	Passage ranking and deduplication	1	4/4/4
+path-fast	Public evidence extraction	37	0/0/0
+path-fast	Evidence compression	37	0/1/1
+path-fast	Public selection validation	26	0.0/1/1
+path-balanced	Intent, decomposition and routing	43	0/0/0
+path-balanced	Admission and queue	10	0.0/0/4
+path-balanced	Context and query planning	10	0.0/0/0
+path-balanced	Document retrieval	10	143.0/215/520
+path-balanced	Evidence selection	8	6.5/13/13
+path-balanced	Model evidence selection	6	37606.5/56419/56419
+path-balanced	Citation verification and rendering	7	4/9/9
+path-balanced	Public query planning	37	0/0/0
+path-balanced	Article retrieval	28	590.0/846/854
+path-balanced	Passage ranking and deduplication	13	7/14/19
+path-balanced	Balanced research	27	1062/1940/2024
+path-balanced	Provider request and filtering	24	954.0/1946/2025
+path-balanced	Public evidence extraction	24	0.0/1/2
+path-balanced	Evidence compression	20	0.0/1/2
+path-balanced	Public selection validation	20	0.0/1/1
+path-balanced	Public lookup	37	1533/37563/44204
+path-balanced	Web model queue	12	0.0/0/0
+path-balanced	Web evidence selection	12	27599.5/43381/49591
+path-balanced	Calculation and citation verification	2	18.0/20/20
+path-deep	Intent, decomposition and routing	10	0.0/0/0
+path-deep	Public query planning	10	0.0/0/0
+path-deep	Article retrieval	9	824/899/899
+path-deep	Deep research	10	1580.0/1727/1998
+path-deep	Public lookup	10	1676.0/26589/31227
+path-deep	Passage ranking and deduplication	2	2.0/2/2
+path-deep	Admission and queue	1	0/0/0
+path-deep	Context and query planning	1	0/0/0
+path-deep	Document retrieval	1	60/60/60
+path-deep	Evidence selection	1	6/6/6
+path-deep	Citation verification and rendering	1	0/0/0
+path-deep	Provider request and filtering	3	1533/2001/2001
+path-deep	Public evidence extraction	3	0/0/0
+path-deep	Evidence compression	3	1/2/2
+path-deep	Web model queue	3	0/0/0
+path-deep	Web evidence selection	3	25054/29223/29223
+path-deep	Public selection validation	3	0/0/0
+available_MiB	223	minimum	3813.04
+service	samples	cpu_pct_one_core	memory_MiB	peak_MiB
+ollama	223	134.66/150.69/151.35	5746.69/5768.19/5800.96	5855.23
+app	223	0.15/1.53/4.37	217.1/237.5/238.0	238.7
+db	223	0.47/1.07/1.16	311.1/311.7/311.8	311.9
