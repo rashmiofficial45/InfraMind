@@ -1,3 +1,4 @@
+import { definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered } from './web-plan.js';
 import { z } from 'zod';
 import type { PublicLookup, ToolResult } from '../shared/lookup.js';
 import { offsetMinutes } from './calculation.js';
@@ -187,9 +188,27 @@ function timeDifference(places: Place[], instant: Date) {
   }
 }
 
-async function comparePlaces(call: PublicLookup, tool: ToolResult, signal: AbortSignal, presentation?: Presentation) {
+// Only used by the fixed guest presets. Never cache user queries or computed
+// time differences. The route owns this map, so a restart invalidates it.
+export function guestPlaces() {
+  return new Map<string, { expires: number; places: Place[] }>();
+}
+
+async function comparePlaces(call: PublicLookup, tool: ToolResult, signal: AbortSignal, presentation?: Presentation,
+  cache?: ReturnType<typeof guestPlaces>) {
   const names = call.places!;
-  const results = await Promise.allSettled(names.map(name => location(name, signal)));
+  let requests = 0;
+  const results = await Promise.allSettled(names.map(async name => {
+    const cached = cache?.get(name);
+    if (cached && cached.expires > Date.now()) return cached.places;
+    requests++;
+    const places = await location(name, signal);
+    if (places.length && cache && !signal.aborted) {
+      if (cache.size >= 16) cache.clear();
+      cache.set(name, { expires: Date.now() + 300_000, places });
+    }
+    return places;
+  }));
   signal.throwIfAborted();
   if (results.every(result => result.status === 'rejected')) {
     throw new HttpError(502, tool.provider + ' could not complete this lookup. Try again later.', 'LOOKUP_UNAVAILABLE');
@@ -218,64 +237,103 @@ async function comparePlaces(call: PublicLookup, tool: ToolResult, signal: Abort
   const body = matches.length ? placeAnswer(matches, presentation, 'Location comparison') : '';
   if (call.calculation && matches.length === 2) {
     const difference = timeDifference(matches, new Date());
-    if (difference) return { tool, modelUsed: undefined, metrics: undefined, requests: names.length, answer: [difference, ...details, body].join('\n\n') };
+    if (difference) return { tool, modelUsed: undefined, metrics: undefined, requests, answer: [difference, ...details, body].join('\n\n') };
     tool.status = 'partial';
     details.push('A verified time zone was unavailable for the calculation.');
   }
-  return { tool, modelUsed: undefined, metrics: undefined, requests: names.length, answer: [body, ...details].filter(Boolean).join('\n\n') };
+  return { tool, modelUsed: undefined, metrics: undefined, requests, answer: [body, ...details].filter(Boolean).join('\n\n') };
 }
 
-export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Ollama, key?: string, presentation?: Presentation) {
+export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Ollama, key?: string, presentation?: Presentation, options: { technical?: boolean; cache?: ReturnType<typeof guestPlaces>; observe?: (stage: string, start: number) => void } = {}) {
+  const started = performance.now();
   const tool: ToolResult = { ...call, provider: provider(call.kind, key), status: 'empty', links: [] };
-  if (call.kind === 'location' && call.places) return comparePlaces(call, tool, signal, presentation);
+  if (call.kind === 'location' && call.places) return comparePlaces(call, tool, signal, presentation, options.cache);
   let modelUsed: string | undefined;
   let metrics: GenerationMetrics | undefined;
   let requests = 1;
   let hits: Finding[] = [];
+  const plan = webPlan(call.query, options.technical);
   let sides: { term: string; urls: Set<string> }[] = [];
   let matches: Place[] = [];
   try {
     if (call.kind === 'location') matches = (await location(call.query, signal)).slice(0, 3);
     else {
-      const pair = /^(?:compare|(?:explain|show) the differences? between) (.+?) (?:with|and|versus|vs\.?) (.+?)(?: for .+)?[?.!]*$/i.exec(call.query);
-      if (pair) {
-        const terms = pair.slice(1, 3);
+      const terms = plan.terms;
+      if (terms) {
         requests = terms.length;
-        const batches = await Promise.allSettled(terms.map(term => search(term, signal, key)));
+        const batches = await Promise.allSettled(plan.queries.map(term => search(term, signal, key)));
         signal.throwIfAborted();
         if (batches.every(batch => batch.status === 'rejected')) throw new Error('Search unavailable');
         const results = batches.map(batch => batch.status === 'fulfilled' ? batch.value : []);
         sides = terms.map((term, index) => {
-          const tokens = topic(term).split(' ').filter(word => word.length > 1);
-          const other = topic(terms[1 - index]).split(' ');
-          const distinguishing = tokens.filter(word => !other.includes(word));
-          const required = distinguishing.length ? distinguishing : tokens;
-          const matches = results[index].filter(hit => required.some(word => (' ' + topic(hit.title) + ' ').includes(' ' + word + ' ')));
+          const matches = results[index].filter(hit => subjectMatch(term, hit.title, hit.text))
+            .sort((a,b) => Number(topic(b.title) === topic(term)) - Number(topic(a.title) === topic(term)));
           return { term, urls: new Set(matches.map(hit => hit.url)) };
         });
-        hits = [...new Map([results[0][0], results[1][0], ...results[0], ...results[1]]
-          .flatMap(hit => hit ? [[hit.url, hit] as const] : [])).values()].slice(0, 5);
-      } else hits = await search(call.query, signal, key);
+        hits = [...new Map(results.flatMap((batch, i) => batch.filter(h => sides[i].urls.has(h.url))
+          .slice(0, 2).map(hit => [hit.url, hit] as const))).values()];
+      } else {
+        hits = await search(plan.queries[0], signal, key);
+        if (key) {
+          const trusted = (hit: Finding) => Number(/(^|\.)(?:ietf\.org|rfc-editor\.org|developer\.mozilla\.org|w3\.org|docs\.python\.org)$/.test(new URL(hit.url).hostname));
+          hits.sort((a,b) => trusted(b) - trusted(a));
+        }
+        if (plan.subject) {
+          const subject = plan.subject;
+          hits = hits.filter(h => technicalMatch(subject, h.title, h.text))
+            .sort((a,b) => Number(topic(b.title) === topic(plan.queries[0])) - Number(topic(a.title) === topic(plan.queries[0]))).slice(0,1);
+        }
+      }
     }
   } catch {
     signal.throwIfAborted();
     throw new HttpError(502, tool.provider + ' could not complete this lookup. Try again later.', 'LOOKUP_UNAVAILABLE');
   }
   signal.throwIfAborted();
+  options.observe?.('Provider request and filtering', started);
   let answer = '';
   if (matches.length) {
     answer = placeAnswer(matches, presentation);
     if (presentation) tool.markdown = true;
     tool.links = matches.map(({ title, url }) => ({ title, url }));
   } else if (hits.length) {
-    const lines = publicLines(hits, call.query, !key);
+    const lines = sides.length ? hits.flatMap((hit, source) =>
+      publicSentences(hit.text).slice(0, 3).map(text => ({ source, text })))
+      : publicLines(hits, plan.focus ?? call.query, !key);
+    const lead = lines[0];
+    if (plan.subject && lead && topic(hits[lead.source].title) === topic(plan.queries[0]) &&
+        topic(lead.text).startsWith(topic(plan.queries[0]) + ' is ') && !/\b(?:except|unless|however)\b/i.test(hits[lead.source].text)) {
+      const { title, url } = hits[lead.source];
+      tool.links = [{ title, url }];
+      tool.status = 'found';
+      return { answer: lead.text, tool, requests };
+    }
     if (lines.length) {
-      const prompt = 'Question: ' + JSON.stringify(call.query) + (presentation ? '\n' + selectionGoal(presentation) : '') +
+      const prompt = (sides.length ? 'Select both subjects, including distinguishing properties and requested dimensions. ' : '') + 'Question: ' + JSON.stringify(call.query) + (presentation ? '\n' + selectionGoal(presentation) : '') +
         '\nSource titles: ' + JSON.stringify(hits.map(h => h.title)) +
         '\nEvidence lines:\n' + lines.map((line, i) => (i + 1) + ' [source ' + line.source + ']. ' + JSON.stringify(line.text)).join('\n');
       let raw = '';
-      modelUsed = ai.chatModel;
-      metrics = await ai.exclusive(() => ai.generate(prompt, async part => { raw += part; }, signal, 'lines'), signal);
+      const definitions = sides.map(side => lines.find(l => side.urls.has(hits[l.source].url)));
+      const pair = !key && !plan.dimensions && plan.terms && definitions.every(Boolean) &&
+        definitions[0]?.source !== definitions[1]?.source && definitionPair(plan.terms, definitions.map(d => d!.text));
+      if (pair) {
+        const ids = definitions.flatMap(d => {
+          const id = lines.indexOf(d!) + 1;
+          const next = lines[id];
+          return next?.source === d!.source && /\b(?:encrypt\w*|secure\w*|read.only|transmi\w+|access|transfer|deliver\w*)\b/i.test(next.text) ? [id, id+1] : [id];
+        });
+        raw = JSON.stringify({ lines: ids });
+      } else {
+        const queued = performance.now();
+        modelUsed = ai.chatModel;
+        metrics = await ai.exclusive(async () => {
+          options.observe?.('Web model queue', queued);
+          const start = performance.now();
+          const result = await ai.generate(prompt, async part => { raw += part; }, signal, 'lines');
+          options.observe?.('Web evidence selection', start);
+          return result;
+        }, signal);
+      }
       const selected = z.object({ lines: z.array(z.number().int().min(1).max(lines.length)).max(maxSelections) });
       let parsed;
       try { parsed = selected.parse(JSON.parse(raw)); }
@@ -284,13 +342,15 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
       if (sides.length) {
         const used = new Set<number>();
         const entries = sides.map(side => {
-          const entry = excerpts.find(excerpt => !used.has(excerpt.source) && side.urls.has(hits[excerpt.source].url));
-          if (entry) used.add(entry.source);
-          return entry;
+          const items = excerpts.filter(e => !used.has(e.source) && side.urls.has(hits[e.source].url));
+          const first = items[0];
+          if (!first) return;
+          used.add(first.source);
+          return { source: first.source, text: items.filter(e => e.source === first.source).map(e => e.text).join(' ') };
         });
         if (entries.some(Boolean)) {
           tool.markdown = true;
-          tool.status = entries.every(Boolean) ? 'found' : 'partial';
+          tool.status = entries.every(e => e && dimensionsCovered(plan.dimensions ?? '', e.text)) ? 'found' : 'partial';
           tool.links = [...new Set(entries.flatMap(entry => entry ? [entry.source] : []))]
             .map(index => ({ title: hits[index].title, url: hits[index].url }));
           const rows = sides.map((side, index) => '| ' + literal(side.term) + ' | ' +
@@ -299,6 +359,7 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
             ? ['| Topic | Evidence |', '| --- | --- |', ...rows].join('\n')
             : sides.map((side, index) => '## ' + literal(side.term) + '\n\n' +
               (entries[index] ? literal(entries[index]!.text) : 'No verified passage selected.')).join('\n\n');
+          if (tool.status === 'partial' && entries.every(Boolean)) answer += '\n\nSome requested comparison details could not be verified.';
           return { answer, tool, modelUsed, metrics, requests };
         }
         return { answer: 'No supporting comparison passage found on ' + tool.provider + '.', tool, modelUsed, metrics, requests };

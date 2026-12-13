@@ -1,9 +1,10 @@
+import { evidenceGroups, fieldCoverage } from './field-coverage.js';
 import type { ExecutionDetails } from '../shared/execution.js';
 import { once } from 'node:events';
 import { Router } from 'express';
 import { z } from 'zod';
 import { lookupModes, publicLookup, type PublicLookup, type ToolResult } from '../shared/lookup.js';
-import { mentionsPlace, provider, runLookup } from './lookup.js';
+import { guestPlaces, mentionsPlace, provider, runLookup } from './lookup.js';
 import { strategies } from '../shared/contracts.js';
 import type { Citation, Evidence, Turn } from '../shared/contracts.js';
 import { account, authenticate, throttle } from './auth.js';
@@ -16,7 +17,7 @@ import { Conversation, Document, Incident, SpaceFile } from './models.js';
 import { recordOperation } from './observability.js';
 import type { GenerationMetrics, Ollama } from './ollama.js';
 import { abstention, componentPrompt, durationComparison, linePrompt, needsClarification,
-  planComponentEvidence, planEvidence, readComponentSelection, readLineSelection } from './grounding.js';
+  planComponentEvidence, planEvidence, readGroupedSelection, readComponentSelection, readLineSelection } from './grounding.js';
 import { numericAnswer } from './quantities.js';
 import { demoQuestions } from '../shared/demo.js';
 import { executionPlan, planDocumentQuestion } from './chat-plan.js';
@@ -98,6 +99,7 @@ conversationRoutes.delete('/:id', async (req, res) => {
 
 export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, searchKey?: string, demo = false) {
   const router = Router();
+  const placeCache = demo ? guestPlaces() : undefined;
   const aiLimit = throttle(15, 'AI request limit reached. Try again in a minute.');
 
   if (demo) {
@@ -252,6 +254,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
       if (direct && !lookup) throw new HttpError(400, 'Use a short public query without private information.');
       const prepare = async () => {
         queueMs = performance.now() - start;
+        if (!direct) observe('Admission and queue', start);
         const viewer = await authenticate(req);
         if (input.spaceId) await requireSpace(viewer._id, input.spaceId);
         const existing = input.conversationId ? await Conversation.findOne({
@@ -301,7 +304,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           stage = 'lookup';
           const started = performance.now();
           await send('tool', { ...call, provider: provider(call.kind, searchKey) });
-          const { tool, answer, modelUsed: lookupModel, metrics, requests } = await runLookup(call, signal, ai, searchKey, presentation);
+          const { tool, answer, modelUsed: lookupModel, metrics, requests } = await runLookup(call, signal, ai, searchKey, presentation, { cache: placeCache, observe });
           modelUsed = lookupModel ?? modelUsed;
           toolCalls += requests;
           if (metrics) performanceDetails = metrics;
@@ -340,7 +343,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           begin();
           await send('tool', { ...call, provider: provider(call.kind, searchKey) });
         }
-        const pending = call && runLookup(call, signal, ai, searchKey, presentation).then(
+        const pending = call && runLookup(call, signal, ai, searchKey, presentation, { technical: true, cache: placeCache, observe }).then(
           value => { observe('Public lookup', publicStarted); return { value }; },
           (error: unknown) => { observe('Public lookup failed', publicStarted); return { error }; },
         );
@@ -381,12 +384,20 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             const { format } = presentation;
             let proposal = '';
             stage = 'generation';
-            const prompt = scoped ? componentPrompt(question, scoped, presentation) : linePrompt(plan.question, plan.lines, format, presentation);
+            const fields = !scoped && !plan.partial && !incidentContext && fieldCoverage(question, plan.lines);
+            const groups = scoped ? undefined : evidenceGroups(question, plan.lines);
+            if (fields) requestedParts = fields.count;
+            if (groups) requestedParts = groups.length;
             const unique = scoped && scoped.groups.every(group => group.ids.length <= 1)
               ? [...new Set(scoped.groups.flatMap(group => group.ids))] : [];
-            if (unique.length && scoped?.groups.every(group => group.ids.length === 1) && unique.length === scoped.groups.length) {
+            if (fields) {
+              proposal = JSON.stringify({ lines: fields.ids });
+            } else if (unique.length && scoped?.groups.every(group => group.ids.length === 1) && unique.length === scoped.groups.length) {
               proposal = JSON.stringify({ lines: unique });
             } else {
+              const prompt = scoped ? componentPrompt(question, scoped, presentation) :
+                linePrompt(plan.question, plan.lines, format, presentation) +
+                (groups ? '\nCover these evidence groups where supported: ' + JSON.stringify(groups) : '');
               const generationStarted = performance.now();
               modelUsed = ai.chatModel;
               performanceDetails = await ai.generate(prompt, async token => {
@@ -397,17 +408,20 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             stage = 'validation';
             const validationStarted = performance.now();
             const coverage = scoped && readComponentSelection(proposal, scoped, sources, presentation);
-            const checked = coverage?.selection ?? readLineSelection(proposal, plan.lines, sources, format, plan.question, presentation);
+            const grouped = groups && readGroupedSelection(proposal, groups, plan.lines, sources, plan.question, presentation);
+            const checked = coverage?.selection ?? grouped?.selection ?? readLineSelection(proposal, plan.lines, sources, format, plan.question, presentation);
+            const missing = coverage?.missing ?? grouped?.missing;
+            if (fields && checked.state === 'answered') coveredParts = requestedParts;
             observe('Citation verification and rendering', validationStarted);
-            if (coverage && checked.state === 'answered') coveredParts = requestedParts - coverage.missing.length;
+            if (missing && checked.state === 'answered') coveredParts = requestedParts - missing.length;
             if (checked.state === 'invalid') {
               throw new HttpError(502, 'Ollama returned an invalid grounded response.', 'INVALID_MODEL_RESPONSE');
             }
             if (checked.state === 'answered') {
-              state = plan.partial || coverage?.missing.length ? 'partial' : 'answered';
+              state = plan.partial || missing?.length ? 'partial' : 'answered';
               answer = checked.text;
-              if (coverage?.missing.length) {
-                answer += '\n\nInsufficient verified evidence for question item ' + coverage.missing.join(', ') + '.';
+              if (missing?.length) {
+                answer += '\n\nInsufficient verified evidence for question item ' + missing.join(', ') + '.';
               }
               citations = checked.citations;
             }
