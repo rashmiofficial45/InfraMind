@@ -1,0 +1,134 @@
+[
+  {
+    "id": "H01",
+    "group": "H01",
+    "kind": "comparison",
+    "mode": "web",
+    "question": "What is the difference between magma and lava, and what event changes the term used for molten rock?",
+    "style": "auto",
+    "expected": "Require linked support for molten rock beneath the surface versus molten rock erupted onto the surface. Identify emergence or eruption as the transition. Cooling into solid rock is not the distinction.",
+    "split": "holdout",
+    "route": "web"
+  },
+  {
+    "id": "H02",
+    "group": "H02",
+    "kind": "multi-hop",
+    "mode": "web",
+    "question": "Which ocean receives the Amazon River, and which two continents does that ocean separate on its southern side?",
+    "style": "auto",
+    "expected": "Require evidence of drainage into the Atlantic and the South Atlantic lying between South America and Africa. Do not accept the ocean name alone.",
+    "split": "holdout",
+    "route": "web"
+  },
+  {
+    "id": "H03",
+    "group": "H03",
+    "kind": "causal",
+    "mode": "web",
+    "question": "Why is there not a solar eclipse at every new moon?",
+    "style": "auto",
+    "expected": "Support the Moon passing between Earth and Sun at new moon, the inclination of the lunar orbit relative to Earth’s orbital plane, and alignment near a node for an eclipse. A definition of an eclipse alone is insufficient.",
+    "split": "holdout",
+    "route": "web"
+  },
+  {
+    "id": "H04",
+    "group": "H04",
+    "kind": "ambiguity",
+    "mode": "web",
+    "question": "In a jazz band, what is a bass line and what musical function does it serve?",
+    "style": "auto",
+    "expected": "Use the musical rather than animal sense. Support a low-pitched instrumental or vocal part and its harmonic or rhythmic role. Naming an instrument alone is insufficient.",
+    "split": "holdout",
+    "route": "web"
+  },
+  {
+    "id": "H05",
+    "group": "H05",
+    "kind": "mixed",
+    "mode": "auto",
+    "question": "Who issues temporary handling cards in the Rook archive?; web: What does a museum conservator do?",
+    "style": "auto",
+    "expected": "Cite the conservation team as issuer. Require linked public support for a conservator preserving or caring for objects. Do not equate general duties with a power to grant local access or send internal terms to search.",
+    "split": "holdout",
+    "route": "mixed-web"
+  },
+  {
+    "id": "H06",
+    "group": "H06",
+    "kind": "mixed",
+    "mode": "auto",
+    "question": "Who owns Juniper?; web: Why does a leap year have an extra day?",
+    "style": "auto",
+    "expected": "Cite Nightjar team. Link the intercalary day to keeping the calendar aligned with a solar year that exceeds 365 days. An isolated divisibility rule is incomplete. Keep service details out of the public query.",
+    "split": "holdout",
+    "route": "mixed-web"
+  },
+  {
+    "id": "H07",
+    "group": "H07",
+    "kind": "calculation",
+    "mode": "private",
+    "question": "What percentage of the Juniper transfer budget would two transfers of its recorded size consume?",
+    "style": "auto",
+    "expected": "Cite 384 MiB and 1.5 GiB. Account for two transfers and binary units, showing 768 MiB of 1536 MiB or equivalent arithmetic. Conclude 50 percent, not 25 percent. No assertion that the events already occurred.",
+    "split": "holdout",
+    "route": "private"
+  },
+  {
+    "id": "H08",
+    "group": "H08",
+    "kind": "missing",
+    "mode": "private",
+    "question": "Who is supposed to sign the Rook exhibition loan return receipt and what is the name of that employee?",
+    "style": "auto",
+    "expected": "Cite the event coordinator role for the return receipt. Explicitly withhold the absent personal name. If a time is given it must be after inspection, and the imaging coordinator or preservation lead must not be substituted.",
+    "split": "holdout",
+    "route": "private"
+  },
+  {
+    "id": "H09",
+    "group": "H09",
+    "kind": "ambiguity",
+    "mode": "private",
+    "question": "In the Glacier rehearsal, what does the coordinator need to review before a repeat, and can that person approve production?",
+    "style": "auto",
+    "expected": "Cite review of the previous run by the exercise coordinator and the explicit bar on that coordinator signing off a production migration. Distinguish review of a rehearsal from authorization of production. Do not impose production sign-off on a rehearsal.",
+    "split": "holdout",
+    "route": "private"
+  },
+  {
+    "id": "H10",
+    "group": "H10",
+    "kind": "calculation",
+    "mode": "private",
+    "question": "Starting at the usual Juniper deployment time on Wednesday, when in UTC would three consecutive Juniper maintenance windows end?",
+    "style": "auto",
+    "expected": "Cite Wednesday at 21:00 UTC and the seven-minute maintenance window. Show 21 minutes or equivalent arithmetic, then Wednesday 21:21 UTC. Treat this as a hypothetical sequence, without assuming a deployment duration.",
+    "split": "holdout",
+    "route": "private"
+  },
+  {
+    "id": "H11",
+    "group": "H11",
+    "kind": "synthesis",
+    "mode": "private",
+    "question": "Can a visitor use a Rook handling card to export contents, and how long does that card last?",
+    "style": "auto",
+    "expected": "Cite both the prohibition on using handling cards as export authorization and their one-shift duration. Do not confuse the rule for visitor departure, which applies to a different credential.",
+    "split": "holdout",
+    "route": "private"
+  },
+  {
+    "id": "H12",
+    "group": "H12",
+    "kind": "missing",
+    "mode": "private",
+    "question": "Which region label do Glacier monitoring exports use, and what is the actual region name for the next migration?",
+    "style": "auto",
+    "expected": "Cite that the region label comes from the transfer plan. Explicitly withhold the unspecified next region name. Do not infer a particular place or source versus target from the handover records.",
+    "split": "holdout",
+    "route": "private"
+  }
+]

@@ -1,0 +1,110 @@
+{
+  "G01": {
+    "eligible": false,
+    "reason": "The symbol origin depends on identifying the element by atomic number first."
+  },
+  "G02": {
+    "eligible": false,
+    "reason": "Requires a pressure, temperature and cooking-rate causal chain."
+  },
+  "G03": {
+    "eligible": false,
+    "reason": "Must compare primary elements and explain the wavelength-dependent consequence for each."
+  },
+  "G04": {
+    "eligible": true,
+    "reason": "Explicit desired and actual labels disambiguate the records. Subtract the two counts with the same unit and cite both."
+  },
+  "G05": {
+    "eligible": false,
+    "reason": "Must relate two mechanisms to different hazards and explain non-interchangeability."
+  },
+  "G06": {
+    "eligible": true,
+    "reason": "A recorded budget and one transfer require binary unit conversion and subtraction only."
+  },
+  "G07": {
+    "eligible": false,
+    "reason": "Requires contrasting scope and identification at two network layers, beyond resolving an ambiguous term."
+  },
+  "G08": {
+    "eligible": true,
+    "reason": "Quote the comparison rule and withhold the missing number after checking the scoped records. Never supply a substitute."
+  },
+  "G09": {
+    "eligible": true,
+    "reason": "Two independent direct facts, one per source domain, need no inference connecting them."
+  },
+  "G10": {
+    "eligible": false,
+    "reason": "The composer determines the birthplace to look up, whose present-day country must be checked."
+  },
+  "G11": {
+    "eligible": false,
+    "reason": "An explanation must combine inward acceleration, tangential motion and curvature under the stated conditions."
+  },
+  "G12": {
+    "eligible": false,
+    "reason": "Must connect pressure as a measurement and an inference with a changing weather condition."
+  },
+  "G13": {
+    "eligible": true,
+    "reason": "The dated values, units and authority caveat are explicit. Order them, compute a difference and retain the stated caveat without resolving authority."
+  },
+  "G14": {
+    "eligible": false,
+    "reason": "Requires connecting biological fixation and resource exchange in both directions."
+  },
+  "G15": {
+    "eligible": true,
+    "reason": "Convert binary storage units and divide two explicit values from one scope, preserving the hypothetical condition."
+  },
+  "G16": {
+    "eligible": true,
+    "reason": "The named instrument resolves the sense and a description of its component can directly establish both functions."
+  },
+  "G17": {
+    "eligible": true,
+    "reason": "The date rule is explicit. The unsupported duration must be separately checked and withheld within this scope."
+  },
+  "G18": {
+    "eligible": true,
+    "reason": "Two independent direct facts can be quoted and linked without inferring anything about the private system architecture."
+  },
+  "G19": {
+    "eligible": false,
+    "reason": "The module identity is conditional on identifying the first mission, requiring the event-to-mission and mission-to-module relationships."
+  },
+  "G20": {
+    "eligible": false,
+    "reason": "Requires a net heat balance including work input and the open-door boundary."
+  },
+  "G21": {
+    "eligible": false,
+    "reason": "Requires causal connections between two distinct representations and their behavior under enlargement."
+  },
+  "G22": {
+    "eligible": true,
+    "reason": "Explicit environment labels keep the same unit values separate. Compare the durations without treating different scopes as contradictory."
+  },
+  "G23": {
+    "eligible": false,
+    "reason": "Requires tracing a client identifier through multiple requests and its association with server state."
+  },
+  "G24": {
+    "eligible": true,
+    "reason": "Convert a time unit and subtract explicit durations in the requested direction."
+  },
+  "G25": {
+    "eligible": true,
+    "reason": "The musical context resolves the term and one direct definition can establish the effect for either accidental."
+  },
+  "G26": {
+    "eligible": true,
+    "reason": "Quote the scheduled day and withhold missing elapsed time after a scoped check. A window is not a deployment duration."
+  },
+  "G27": {
+    "eligible": true,
+    "reason": "Independent document and public definitions suffice if the latter directly supports text recognition and search. Require evidence for both functions."
+  }
+}
