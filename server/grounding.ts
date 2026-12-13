@@ -1,4 +1,5 @@
 import { calculate } from './calculation.js';
+import { missingClaimEvidence, missingClaimMessage } from './claim-guard.js';
 import { z } from 'zod';
 import { splitRunbookEvidence } from '../shared/runbook-tables.js';
 import type { Citation, Evidence } from '../shared/contracts.js';
@@ -185,6 +186,7 @@ function availableExcerpts(sources: Evidence[], limit = 48) {
 }
 
 function missingRequiredEvidence(candidates: { text: string }[], question: string) {
+  if (missingClaimEvidence(candidates, question)) return true;
   // Topic similarity alone cannot establish that a passage contains a
   // requested contact address. Require an address before selecting text.
   if (/\be-?mails?(?: address(?:es)?)?\b/i.test(question) &&
@@ -252,6 +254,7 @@ export function planComponentEvidence(sources: Evidence[], parts: string[]) {
     const terms = scopeTerms(part.replace(/\b(?:should|can|do) (?:I|we)\b/gi, '')
       .replace(/\bis expected[?.!]*$/i, '').replace(/\bdeployment schedule\b/gi, 'deployment').replace(/\bwait time\b/gi, 'wait'));
     const relevant = candidates.flatMap(candidate => {
+      if (missingClaimEvidence([candidate], part)) return [];
       const title = scopeTerms(candidate.title);
       const text = scopeTerms(candidate.text);
       const requiredInText = terms.filter(term => !title.includes(term) || relationTerms.has(term));
@@ -333,6 +336,8 @@ export function planEvidence(sources: Evidence[], original: string, contextualiz
   }
   return {
     question: remaining.join(' ') + contextualized.slice(original.length),
+    missingClaim: !remaining.length && !conflicted.length && questions.length === 1 &&
+      missingClaimEvidence(candidates, original) ? missingClaimMessage(original) : undefined,
     partial: remaining.length > 0 && remaining.length < questions.length,
     conflict: conflicted.length > 0,
     lines: remaining.length ? numberExcerpts(eligible) : [],

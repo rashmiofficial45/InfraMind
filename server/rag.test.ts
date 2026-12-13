@@ -63,3 +63,27 @@ test('a new section heading moves with its checklist when a previous section fil
   const checklist = '## Next section\n\n- [ ] Review the service recovery steps and record what happened.';
   assert.deepEqual(chunkRunbook(`${introduction}\n\n${checklist}`), [introduction, checklist]);
 });
+
+test('a named owner can be stated in passive voice in two different registers',async()=>{
+  const {disagreement}=await import('./disagreement.js');
+  const {planEvidence,readLineSelection}=await import('./grounding.js');
+  const query='Who owns Sable queue?';
+  const chunks=[
+    'Version 3. Sable queue is owned by Iris team.',
+    'The Sable queue owner is Garnet team.',
+    'East Sable queue is owned by Lime team.',
+    'The Sable queue has a capacity of 14.',
+    'Sable queues are reviewed weekly.',
+  ].map((text,index)=>({text,title:'Register '+index,recordId:String(index),part:1,kind:'document' as const,embedding:[0,1]}));
+  const sources=rank(query,[1,0],chunks).map((x,i)=>({...x,id:i+1}));
+  assert.deepEqual(sources.filter(x=>x.keyword===1).map(x=>x.recordId),['0','1']);
+  assert.equal(rank(query,[1,0],chunks,4,'semantic').length,0);
+  assert.equal(rank('Who owns Sable?',[1,0],chunks).length,0);
+  assert.equal(rank(query,[1,0],[{...chunks[0],embedding:[0]}]).length,0);
+  const plan=planEvidence(sources,query,query);
+  const conflict=disagreement(query,plan.lines);
+  assert.equal(conflict?.resolved,false);
+  const result=readLineSelection(JSON.stringify({lines:conflict!.ids}),plan.lines,sources,undefined,query);
+  assert.equal(result.state,'answered');
+  assert.equal(result.citations?.length,2);
+});

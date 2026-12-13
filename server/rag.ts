@@ -174,12 +174,20 @@ export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding'>>(
   query: string, vector: number[], chunks: T[], limit = 4, strategy: Strategy = 'hybrid', relevance = defaultRelevance,
 ) {
   const queryTerms = words(query);
+  // An active-voice question can have no literal verb overlap with its
+  // passive answer. Require a complete statement about the named subject
+  // before allowing the ownership paraphrase through the lexical floor.
+  const owner = /^who owns (?:the )?([\p{L}\d_-]+(?: [\p{L}\d_-]+){0,3})[?.!]?$/iu.exec(query.trim());
+  const owns = owner && !/\b(?:it|them|that|this|or|and)\b/i.test(owner[1])
+    ? new RegExp('(?:^|[.!?\\n]\\s*)(?:the )?' + owner[1] + ' (?:is owned by|owner is) \\S', 'iu')
+    : undefined;
   const results = [];
   for (const chunk of chunks) {
     const terms = words(chunk.text + ' ' + chunk.title);
     const matchedTerms = [...queryTerms].filter(term => terms.has(term)).length;
-    const keyword = matchedTerms / Math.max(queryTerms.size, 1);
-    const keywordMatch = keyword >= relevance.keywordFloor && matchedTerms >= Math.min(queryTerms.size, 2);
+    const directOwner = owns?.test(chunk.text);
+    const keyword = directOwner ? 1 : matchedTerms / Math.max(queryTerms.size, 1);
+    const keywordMatch = keyword >= relevance.keywordFloor && (directOwner || matchedTerms >= Math.min(queryTerms.size, 2));
     const semantic = strategy === 'keyword' ? null
       : validVector(chunk.embedding, vector.length) && validVector(vector) ? cosine(vector, chunk.embedding) : null;
     if (strategy !== 'keyword' && semantic === null) continue;

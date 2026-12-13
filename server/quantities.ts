@@ -29,7 +29,6 @@ const operations = {
 export function numericPlan(question: string) {
   const text = question.trim()
     .replace(/^what percent(?:age)? of (.+?) is (.+?)[?.!]*$/i, 'percentage of $2 and $1')
-    .replace(/^ratio of (.+?) to (.+)$/i, 'ratio of $1 and $2')
     .replace(/^how many days (?:are there )?between /i, 'days between ')
     .replace(/^which (?:is )?(?:larger|greater|higher),? /i, 'maximum of ')
     .replace(/^which (?:is )?(?:smaller|lower),? /i, 'minimum of ')
@@ -37,8 +36,12 @@ export function numericPlan(question: string) {
   const prefix = /^(?:(?:what is|calculate|find|give me|show me) (?:the )?)?(total|sum|combined|average|mean|difference|ratio|percentage|maximum|minimum|product|quotient|convert|days between)\s+(.+)$/i.exec(text);
   if (!prefix) return;
   const operation = operations[prefix[1].toLowerCase() as keyof typeof operations];
-  const target = /\s+(?:in|to) ([a-z]+)$/i.exec(prefix[2]);
-  const body = target ? prefix[2].slice(0, target.index) : prefix[2];
+  // In a ratio, "to" separates operands even when a request verb precedes it.
+  // Parse this before looking for an output unit, including one-word operands.
+  const args = operation === 'ratio' && !/,|\b(?:and|versus)\b/i.test(prefix[2])
+    ? prefix[2].replace(/\s+to\s+/i, ' and ') : prefix[2];
+  const target = /\s+(?:in|to) ([a-z]+)$/i.exec(args);
+  const body = target ? args.slice(0, target.index) : args;
   const parts = body.replace(/^(?:of|between) /i, '').split(/,\s*(?:and )?|\s+(?:and|versus|divided by)\s+/i)
     .map(piece => piece.trim().replace(/^the /i, ''));
   if (parts.length > 4 || parts.some(part => !/^[\p{L}\d _.-]{2,90}$/u.test(part))) return;
@@ -62,26 +65,44 @@ function operand(part: string, lines: Line[]) {
     const [dimension, scale] = unitInfo(unit);
     return [{ value: value * scale, unit, dimension, line }];
   });
-  if (candidates.length && candidates.every(item => item.dimension === candidates[0].dimension && item.value === candidates[0].value)) return candidates[0];
+  // Two distinct observations suffice to prove ambiguity. Equivalent values in
+  // different units are one observation after normalization.
+  const first = candidates[0];
+  if (!first) return [];
+  const other = candidates.find(item => item.dimension !== first.dimension || item.value !== first.value);
+  return other ? [first, other] : [first];
 }
 
 export function numericAnswer(plan: NonNullable<ReturnType<typeof numericPlan>>, sources: Evidence[], presentation: Presentation) {
   const lines = indexEvidence(sources);
   const inputs = plan.parts.map(part => operand(part, lines));
-  const known = inputs.filter(input => input !== undefined);
+  const known = inputs.flat();
   if (!known.length) return;
   const quotes = known.map(item => ({ source: item.line.source, text: item.line.text }));
   const checked = readSelection(JSON.stringify({ state: 'answered', quotes }), sources, presentation.format, presentation);
   if (checked.state !== 'answered') return;
   const incomplete = (reason: string) => ({ ...checked, text: checked.text + '\n\n' + reason, partial: true });
-  if (known.length !== inputs.length) return incomplete('A required value is missing or conflicting. Please specify the source.');
+  const missing = plan.parts.filter((_, i) => !inputs[i].length);
+  const conflicting = plan.parts.filter((_, i) => inputs[i].length > 1);
+  if (missing.length || conflicting.length) {
+    return incomplete([
+      missing.length && 'No verified value was found for ' + missing.join(', ') + '.',
+      conflicting.length && 'Conflicting values were found for ' + conflicting.join(', ') + '. Please specify which value applies.',
+    ].filter(Boolean).join(' '));
+  }
   const dimension = known[0].dimension;
   const operation = plan.operation;
   const dates = operation === 'dates';
   const scalar = ['percent', 'ratio', 'divide'].includes(operation);
   const output = dates ? 'days' : plan.target ?? known[0].unit;
   const [target, scale] = unitInfo(output);
-  if (known.some(item => item.dimension !== dimension) || (dimension === 'date') !== dates ||
+  if (known.some(item => item.dimension !== dimension)) {
+    const labels = known.map((item, i) => plan.parts[i] + ' (' + (item.unit || 'unitless') + ')');
+    const reason = operation === 'ratio' ? 'A dimensionless ratio requires compatible units.'
+      : 'The units are incompatible with this operation.';
+    return incomplete(reason + ' Check ' + labels.join(' and ') + '.');
+  }
+  if ((dimension === 'date') !== dates ||
       (dates && plan.target && !/^days?$/i.test(plan.target)) || (!dates && dimension !== target) ||
       (scalar && plan.target) || (operation === 'multiply' && dimension)) {
     return incomplete('The units are incompatible with this operation.');

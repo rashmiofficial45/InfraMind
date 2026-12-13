@@ -378,6 +378,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           if (plan.conflict && !plan.lines.length) {
             answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
           }
+          if (!scoped && !tasks.numeric && plan.missingClaim) answer = plan.missingClaim;
           if (!computed) observe('Evidence selection', evidenceStarted);
           if (queryPlan.needsClarification) answer = 'Which service or option do you mean?';
           if (computed) {
