@@ -124,7 +124,22 @@ export function deviceAction(plan:Plan,article:string) {
     if (before?.section===line.section && score(before.text,subject)===subject.length &&
         /\bis (?:usually |typically )?(?:a|an)\b/.test(before.text) && !negation.test(before.text)) output.unshift(before.text);
     if (after?.section===line.section && limitation.test(after.text)) output.push(after.text);
-    if (output.length>=2 && article.replace(/\s+/g,' ').includes(output.join(' '))) return output;
+    const compact=article.replace(/\s+/g,' ');
+    if (output.length<2 || !compact.includes(output.join(' '))) continue;
+    // For dispatch across several destinations, prefer a directly stated
+    // selection rule over leaving the reader with just the forwarding step.
+    if (directs) for (const [j,row] of lines.entries()) {
+      if (!row.text.toLowerCase().includes(plan.subject.toLowerCase()) ||
+          !/\b(?:policies|rules|algorithms|criteria|methods)\b/i.test(row.text) ||
+          !/\b(?:determine|decide|choose|select|assign)\b/i.test(row.text) ||
+          historical.test(row.text+' '+row.section) || negation.test(row.text) || output.includes(row.text)) continue;
+      const examples=lines[j+1];
+      if (examples?.section!==row.section || !/\b(?:include|such as|examples)\b/i.test(examples.text) ||
+          negation.test(examples.text) || !compact.includes(row.text+' '+examples.text)) continue;
+      output.push(row.text,examples.text);
+      break;
+    }
+    return output;
   }
 }
 

@@ -65,6 +65,18 @@ export function compoundEvidence(query: string, hits: Hit[]): Passage[] | undefi
     const items = list[2].split(/,\s*(?:and )?| and /i);
     const anchors = subject.split(' ').filter(w => w.length >= 4 && !/^(process|system|cycle|theory|model)$/.test(w));
     if (items.length<2 || items.length>4 || !items.every(i=>/^[a-z-]{4,}$/i.test(i))) return;
+    // Keep the complete process enumeration, even if its items don't have
+    // separate definition pages. All requested items must be named together.
+    const enumerated=article.findIndex((line,i)=>i>0 && complete(line.text) &&
+      /\b(?:processes|stages|steps|phases|components)\b[^.?!]{0,90}\b(?:are|include|involve|consist of)\b/i.test(line.text) &&
+      items.every(item=>mentions(line.text,item)) && !/\b(?:no|may|unrelated|alternative|obsolete)\b/i.test(line.text));
+    if (enumerated>0 && enumerated<=2 && article.slice(0,enumerated).every(l=>complete(l.text)) &&
+        !uncertain.test(article[enumerated+1]?.text ?? '')) {
+      const follow=article[enumerated+1];
+      const include=follow && complete(follow.text) && items.some(t=>mentions(follow.text,t)) &&
+        anchors.some(w=>mentions(follow.text,w));
+      return article.slice(0,enumerated+(include ? 2 : 1));
+    }
     const chosen = new Set([lead]);
     for (const item of items) {
       const support = rows.flat().find(l => complete(l.text) && mentions(l.text,item) &&

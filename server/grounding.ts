@@ -315,14 +315,24 @@ export function planEvidence(sources: Evidence[], original: string, contextualiz
   // every passage from that document (including warnings on other pages).
   // Preserve broad retrieval for multi-service requests and uncertain scopes.
   let scoped = sources;
-  if (/^how (?:do|should|can) (?:I|we) /i.test(original) &&
+  const singleProcedure=/^how (?:do|should|can) (?:I|we) /i.test(original);
+  const singleRule=original===contextualized && /^(?:what is|can (?:I|we)|when (?:can|may))\b/i.test(original) &&
+    /\b(?:threshold|limit|timeout|validation|prerequisite|exception)\b/i.test(original) &&
+    !/\b(?:prior|previous|earlier|other|both|difference|between|across|instead|more|less|all)\b/i.test(original) &&
+    !/\?.*\?/.test(original) && sources.every(s=>s.kind==='document');
+  if ((singleProcedure || singleRule) &&
       !/\b(?:and|or|both|across|compare|with|versus|other)\b/i.test(original)) {
     const words = ' ' + scopeTerms(original).join(' ') + ' ';
     const matches = sources.filter(source => {
       const terms = scopeTerms(plainTitle(source.title));
       return source.kind === 'document' && !!source.recordId && terms.length >= 2 && words.includes(' ' + terms.join(' ') + ' ');
     });
-    if (new Set(matches.map(m => m.recordId)).size === 1) {
+    // Only remove distractors if no other retrieved record mentions the
+    // same named subject. Conflicting evidence must reach verification.
+    const unambiguous = !singleRule || matches.length && !sources.some(s=>
+      s.recordId!==matches[0].recordId && scopeTerms(plainTitle(matches[0].title)).every(
+        t=>scopeTerms(s.title+' '+s.text).includes(t)));
+    if (unambiguous && new Set(matches.map(m => m.recordId)).size === 1) {
       scoped = sources.filter(s => s.recordId === matches[0].recordId);
     }
   }

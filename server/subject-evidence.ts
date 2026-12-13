@@ -63,3 +63,23 @@ export function roleEvidence(query:string, hits:Article[]):Passage[] | undefined
     return rows.slice(0,extent).map(({text})=>({source,text}));
   }
 }
+
+// A provider redirect can expand an abbreviation. Require agreement between
+// the title's initials, explicit parenthetical label and grammatical subject.
+// Never infer a sense from capital letters in an unrelated paragraph.
+export function expandedDefinition(term:string, pages:Article[], direct:boolean) {
+  if (!/^[A-Z]{2,8}$/.test(term)) return;
+  const candidates=pages.flatMap((page,source)=>{
+    const parts=page.title.split(/[- ]+/);
+    if (parts.length!==term.length || parts.map(t=>t[0]).join('').toUpperCase()!==term ||
+        !safePassage(page.title+' '+page.text) || risky.test(page.text)) return [];
+    const first=articleLines(page.text)[0]?.text;
+    if (!first || !first.includes('('+term+')')) return [];
+    const noun=first.split('('+term+')')[0].trim().replace(/^(?:the|an?) /i,'');
+    if (noun.toLowerCase()!==page.title.toLowerCase() ||
+        !/^ (?:is|refers to|means) /i.test(first.split('('+term+')')[1])) return [];
+    const block=definitionBlock(page.title,page.title,page.text,direct);
+    return block ? [{source,block}] : [];
+  });
+  if (candidates.length===1) return candidates[0];
+}

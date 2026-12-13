@@ -1,7 +1,8 @@
+import { compoundEvidence } from './compound.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dependentEvidence, dependentPlan } from './dependent.js';
-import { definitionBlock, embeddedDefinition, roleEvidence } from './subject-evidence.js';
+import { expandedDefinition, definitionBlock, embeddedDefinition, roleEvidence } from './subject-evidence.js';
 import { deviceAction, explanationPlan, explanationCovered, processWindow } from './adaptive.js';
 import { jointEvidence, jointPlan } from './joint-research.js';
 
@@ -83,4 +84,37 @@ test('a device must perform the requested action on the correct object',()=>{
   assert.deepEqual(deviceAction(plan,lead+' '+action),[lead,action]);
   assert.equal(deviceAction(plan,lead+' '+action.replace('packets','signals')),undefined);
   assert.equal(deviceAction(plan,lead+' '+action.replace('switch','counter')),undefined);
+});
+
+test('a verified acronym redirect must match the subject, not a related system',()=>{
+  const article={title:'Public Key Infrastructure',text:'Public key infrastructure (PKI) is a way of managing certificates.'};
+  assert.deepEqual(expandedDefinition('PKI',[article],true)?.block,[article.text]);
+  assert.equal(expandedDefinition('PKI',[{...article,title:'Private Key Identifier'}],true),undefined);
+  assert.equal(expandedDefinition('PKI',[{...article,text:'The service uses public key infrastructure (PKI) to manage keys.'}],false),undefined);
+  const other={title:'Private Key Identifier',text:'A private key identifier (PKI) is a property in this example.'};
+  assert.equal(expandedDefinition('PKI',[other,article],true),undefined);
+});
+test('a process list must enumerate every item in the same verified article',()=>{
+  const q='Explain the mining cycle including crushing, grinding and separation';
+  const lead='The mining cycle is a sequence of industrial processes.';
+  const hit={title:'Mining cycle',text:lead+' These stages include crushing, grinding and separation.'};
+  assert.equal(compoundEvidence(q,[hit])?.length,2);
+  assert.equal(compoundEvidence(q,[{...hit,text:hit.text.replace('crushing','pressing')}]),undefined);
+  assert.equal(compoundEvidence(q,[{...hit,text:hit.text+' However, that sequence is obsolete.'}]),undefined);
+});
+
+test('joint routing evidence retains how the partner transforms the input',()=>{
+  const plan=jointPlan('How do Lumen and Ventus work together to regulate airflow?')!;
+  const a={title:'Lumen',text:'Lumen is an optical controller. It maps light levels to target pressure.'};
+  const b={title:'Ventus',text:'Ventus is an adaptive valve. Pressure sensors allow the valve to regulate airflow. These include Lumen sensors and pressure switches.'};
+  const res=jointEvidence(plan,[a,b],[0,1]);
+  assert.deepEqual(res?.selected[1],{source:0,text:'It maps light levels to target pressure.'});
+});
+
+test('retain the stated dispatch policy only for the verified subject',()=>{
+  const plan=explanationPlan('How does a packet switch distribute traffic?')!;
+  const lead='A packet switch is a device for connecting links. The packet switch sends packets to different ports.';
+  const rules='The packet switch uses rules to select a destination. Examples include fixed priorities and weighted queues.';
+  assert.equal(deviceAction(plan,lead+' '+rules)?.length,4);
+  assert.equal(deviceAction(plan,lead+' '+rules.replace('packet switch','device'))?.length,2);
 });

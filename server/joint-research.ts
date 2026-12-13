@@ -83,6 +83,19 @@ export function jointEvidence(plan:JointPlan, articles:Article[], ids:number[]) 
             !body.replace(/\s+/g,' ').includes(proof) || proof.length>900) break;
         if (!action.test(window[0].text) || /^(?:this|these|they|it) /i.test(window[0].text) ||
             !plan.goal.every(t=>includes(proof,t)||includes(proof,t+'s')||equivalent[t]?.test(proof))) continue;
+        // A mechanism listed by one source does not explain its partner.
+        // Preserve a contiguous description of that partner's function,
+        // including pronouns that resolve back to the definition.
+        const partner=ids[1-i];
+        const body2=articles[partner].text;
+        const intro=articleLines(body2).slice(0,3);
+        const operation=/\b(?:translates?|maps?|converts?|regulates?|processes|filters?|produces?|routes?|directs?|sends?|receives?|determines?|transfers?|transforms?|generates?|controls?)\b/i;
+        const at=intro.findIndex(({text})=>operation.test(text));
+        if (at>0 && !intro.slice(0,at+1).some(s=>s.section || doubtful.test(s.text)) &&
+            body2.replace(/\s+/g,' ').includes(intro.slice(0,at+1).map(s=>s.text).join(' '))) {
+          const index=selected.findIndex(s=>s.source===partner);
+          selected.splice(index+1,0,...intro.slice(1,at+1).map(({text})=>({source:partner,text})));
+        }
         selected.push(...window.map(({text})=>({source:id,text})));
         return {selected,complete:true};
       }

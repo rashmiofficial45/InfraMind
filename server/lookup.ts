@@ -1,5 +1,5 @@
 import { dependentPlan, dependentEvidence } from './dependent.js';
-import { definitionBlock, embeddedDefinition, roleEvidence } from './subject-evidence.js';
+import { expandedDefinition, definitionBlock, embeddedDefinition, roleEvidence } from './subject-evidence.js';
 import { deviceAction, processWindow, geographicPlan, featureLink, riverDestination, explanationCovered, articleLines, compressEvidence, conditionTerm, dependencyEvidence, explanationEvidence, explanationPlan, identityScore, type Passage } from './adaptive.js';
 import { compoundEvidence, parallelDefinitions } from './compound.js';
 import { jointEvidence, jointPlan, subjectArticles } from './joint-research.js';
@@ -165,6 +165,8 @@ async function definitionLead(term:string,subject:string|undefined,signal:AbortS
     'communication '+subject,subject+' (programming)'] : [term];
   const pages=await directArticles(titles,signal,800);
   if (!subject && pages.length===1) {
+    const expansion=expandedDefinition(term,pages,direct);
+    if (expansion) return {hit:pages[expansion.source],block:expansion.block};
     const [hit]=pages;
     const block=definitionBlock(term,hit.title,hit.text,direct);
     if (block) return {hit,block};
@@ -705,6 +707,8 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
           hits = await search(plan.queries[0], signal, key, plan.subject ? enrich(plan.subject,true) : undefined);
         }
         if (term && !plan.subject && presentation) {
+          const expansion=expandedDefinition(term,hits,presentation.style==='direct');
+          if (expansion) return verified(hits,expansion.block.map(text=>({source:expansion.source,text})),presentation);
           const exact=hits.find(h=>topic(h.title)===topic(term));
           const block=exact && definitionBlock(term,exact.title,exact.text,presentation.style==='direct');
           if (block) return verified([exact],block.map(text=>({source:0,text})),presentation);
