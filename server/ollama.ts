@@ -53,6 +53,8 @@ export class Ollama {
 
   constructor(private config: Config) {}
 
+  get chatModel() { return this.config.chat; }
+
   get busy() { return this.active; }
 
   async exclusive<T>(run: () => Promise<T>, signal?: AbortSignal) {

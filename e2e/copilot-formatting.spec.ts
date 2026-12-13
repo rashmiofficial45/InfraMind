@@ -1,3 +1,4 @@
+import { signInToTeam } from './team-login';
 import { expect, test } from '@playwright/test';
 import type { Conversation, Evidence } from '../shared/contracts';
 
@@ -16,14 +17,13 @@ test('a saved legacy DNS answer opens with readable sections, table, command flo
   const question = 'Do I need to set CNAME for each deployment?';
   const summary = { _id: '2'.repeat(24), title: question, updatedAt: '2026-12-08T00:00:00Z' };
   const saved: Conversation = { ...summary, turns: [{ question, answer: `${setup}\n\n[1]\n\n${deployment}\n\n[2]`, state: 'answered', sources }] };
-  await page.route('**/api/conversations', route => route.fulfill({ json: [summary] }));
+  await page.route('**/api/conversations?scope=all', route => route.fulfill({ json: [summary] }));
   await page.route(`**/api/conversations/${summary._id}`, route => route.fulfill({ json: saved }));
 
   await page.goto('/#copilot');
-  await page.getByLabel('Email address').fill('browser-test@example.test');
-  await page.getByLabel('Password').fill('synthetic-browser-test-password');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByRole('combobox', { name: 'Saved conversations' }).selectOption(summary._id);
+  await signInToTeam(page);
+  await page.getByRole('button', { name: 'Open sidebar' }).click();
+  await page.getByRole('button', { name: summary.title, exact: true }).click();
 
   const answer = page.locator('.message-answer');
   await expect(answer.getByRole('heading', { level: 1, name: 'DNS deployment guide', exact: true })).toBeVisible();

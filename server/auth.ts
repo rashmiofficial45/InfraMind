@@ -54,6 +54,7 @@ export function account(req: Request): Account {
 }
 
 export async function authenticate(req: Request): Promise<Account> {
+  if (req.visitor) return req.visitor;
   const token = fromCookie(req);
   if (!token) throw new HttpError(401, 'Sign in to continue.');
   const session = await Session.findOne({ digest: digest(token), expiresAt: { $gt: new Date() } }).lean();

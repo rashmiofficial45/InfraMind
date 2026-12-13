@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useMemo } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { CopyButton } from './answer-actions';
 import { hasRunbookTaskMarker } from './runbook-format';
 import { restoreLegacyFormatting } from './legacy-runbook';
 import type { Components, ExtraProps } from 'react-markdown';
@@ -134,12 +135,30 @@ const components: Components = {
   },
 };
 
+const answerComponents: Components = {
+  ...components,
+  pre: ({ children, node }) => {
+    const code = node?.children.find(child => child.type === 'element' && child.tagName === 'code');
+    if (code?.type !== 'element') return <pre>{children}</pre>;
+    const name = /\blanguage-([\w#+.-]+)/.exec(String(code.properties.className ?? ''))?.[1];
+    // mdast adds a closing newline when serializing a code node.
+    const text = taskLabel(code).replace(/\n$/, '');
+    return <div className="code-frame">
+      <div className="code-toolbar"><span>{name || 'Code'}</span><CopyButton kind="code" text={text}/></div>
+      <pre>{children}</pre>
+    </div>;
+  },
+};
+// A provider excerpt cannot create interactive links. Only validated results
+// from the server are linked in the source row outside the Markdown.
+const publicComponents: Components = { ...answerComponents, a: ({ children }) => <>{children}</> };
+
 interface RichTextProps {
   text: string;
   sources?: Evidence[];
   citations?: Citation[];
   select?: SelectCitation;
-  variant?: 'answer' | 'document' | 'evidence';
+  variant?: 'answer' | 'document' | 'evidence' | 'tool';
   onToggleTask?: (line: number, checked: boolean) => void;
 }
 
@@ -147,12 +166,12 @@ export function RichText({ text, sources, citations, select, variant = 'answer',
   // A draft preview uses original line numbers so checkbox edits target the right task.
   const activeCitations = select ? citations : undefined;
   const prepared = useMemo(() => prepareCitationText(text, activeCitations), [text, activeCitations]);
-  const markdown = variant === 'document' ? text : restoreLegacyFormatting(prepared.text);
+  const markdown = variant === 'document' || variant === 'tool' ? text : restoreLegacyFormatting(prepared.text);
   const editor = variant === 'document' && onToggleTask ? { lines: text.split(/\r\n?|\n/), toggle: onToggleTask } : undefined;
   return <div className={`rich-text rich-text--${variant}`}>
     <Citations.Provider value={{ sources, citations, select }}>
       <TaskEditor.Provider value={editor}>
-        <Markdown skipHtml components={components}
+        <Markdown skipHtml components={variant === 'answer' ? answerComponents : variant === 'tool' ? publicComponents : components}
           remarkPlugins={select ? [remarkGfm, () => markCitations(new Set(sources?.map(source => source.id)), prepared.markers)] : [remarkGfm]}>
           {markdown}
         </Markdown>

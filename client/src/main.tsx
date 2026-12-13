@@ -1,18 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowRight, BookOpen, ChevronRight, FlaskConical, LayoutDashboard, LifeBuoy, LockKeyhole,
-  LogOut, Menu, Moon, Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, X } from 'lucide-react';
+import { Activity, ArrowRight, BookOpen, ChevronRight, Eye, EyeOff, FlaskConical, LayoutDashboard, LifeBuoy,
+  LogOut, Moon, Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, X } from 'lucide-react';
 import { LazyMotion, MotionConfig, domAnimation } from 'motion/react';
 import type { Account, Health, Incident } from '../../shared/contracts';
 import { ApiError, api, json } from './api';
+import { Spaces, SpacesLink, useSpaceRoute } from './spaces';
 import { Copilot } from './copilot';
-import { Incidents, Knowledge, NetworkArt, Overview } from './operations';
+import { Incidents, Knowledge, Overview } from './operations';
 import { Administration, Observability, Playground, Settings } from './system';
 import type { Theme } from './system';
-import { Brand, ModelPill, Notice, describeError } from './ui';
+import { ModelPill, Notice, describeError } from './ui';
 import { Button } from './ui/button';
 import './style.css';
+import { Entrance, Privacy } from './home';
+import { Home, type Appearance } from './landing';
+import { WorkspaceShell } from './workspace-shell';
+import './copilot.css';
 
 const pages = {
   overview: { nav: 'Overview', title: 'Overview', detail: 'A live view of your knowledge, incidents and AI runtime.', icon: LayoutDashboard },
@@ -25,12 +30,6 @@ const pages = {
   settings: { nav: 'Settings', title: 'Settings', detail: 'Manage your account and workspace display preferences.', icon: SettingsIcon },
 } as const;
 type Page = keyof typeof pages;
-const navigation: { label: string; pages: Page[] }[] = [
-  { label: 'WORKSPACE', pages: ['overview', 'copilot', 'knowledge', 'incidents'] },
-  { label: 'ENGINEERING', pages: ['playground', 'observability'] },
-  { label: 'MANAGEMENT', pages: ['administration', 'settings'] },
-];
-
 function readPage(): Page {
   const hash = location.hash.slice(1);
   return Object.hasOwn(pages, hash) ? hash as Page : 'overview';
@@ -56,11 +55,25 @@ function useTheme() {
   return { theme, setTheme, dark };
 }
 
-function SignIn({ done, initialError }: { done: (account: Account) => void; initialError: string }) {
+function TeamSignIn({ done, initialError, dismiss }: {
+  done: (account: Account) => void; initialError: string; dismiss: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState(initialError);
   const [working, setWorking] = useState(false);
+  const [visible, setVisible] = useState(false);
+  useLayoutEffect(() => {
+    const modal = dialog.current!;
+    const previousTitle = document.title;
+    document.title = 'Sign in · InfraMind';
+    modal.showModal();
+    modal.querySelector('input')?.focus({ preventScroll: true });
+    return () => { modal.close(); document.title = previousTitle; };
+  }, []);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (working) return;
     const data = Object.fromEntries(new FormData(event.currentTarget));
     setWorking(true); setError('');
     try { done(await api<Account>('/auth/login', json(data))); }
@@ -68,34 +81,55 @@ function SignIn({ done, initialError }: { done: (account: Account) => void; init
     finally { setWorking(false); }
   }
 
-  return <div className="sign-in"><aside className="sign-art">
-    <Brand /><NetworkArt />
-    <div><span className="hero-tag"><LockKeyhole size={14} /> PRIVATE WORKSPACE</span>
-      <h2>Infrastructure support, grounded in evidence.</h2>
-      <p>One workspace for your runbooks, incidents and self-hosted Copilot.</p></div>
-  </aside>
-  <main id="main" className="sign-main">
-    <div className="sign-form"><div className="sign-mobile-brand"><Brand /></div><span className="stat-icon"><LockKeyhole size={20} /></span>
-      <h1>Sign in to InfraMind</h1><p>Use the account configured for this workspace.</p>
+  return <dialog ref={dialog} className="team-sign-in" aria-labelledby="team-title" aria-describedby="team-hint"
+    onCancel={event => { event.preventDefault(); if (!working) dismiss(); }}
+    onClick={event => { if (event.target === event.currentTarget && !working) dismiss(); }}>
+    <div className="team-content">
+      <Button variant="ghost" size="icon" className="team-close" aria-label="Close sign-in" disabled={working} onClick={dismiss}><X /></Button>
+      <img width="46" height="46" src="/inframind.svg" alt="" />
+      <h2 id="team-title">Sign in to InfraMind</h2>
+      <p id="team-hint">Use your team workspace account.</p>
       <Notice error text={error} />
-      <form className="form-stack" onSubmit={submit}>
-        <label>Email address<input required name="email" type="email" autoComplete="username" placeholder="you@example.com" /></label>
-        <label>Password<input required name="password" type="password" maxLength={256} autoComplete="current-password" /></label>
+      <form onSubmit={submit} aria-busy={working}>
+        <label htmlFor="team-email">Email address</label>
+        <input id="team-email" required name="email" type="email" autoComplete="username" placeholder="you@example.com" />
+        <label htmlFor="team-password">Password</label>
+        <div className="team-password">
+          <input id="team-password" required name="password" type={visible ? 'text' : 'password'} maxLength={256} autoComplete="current-password" />
+          <Button variant="ghost" size="icon" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible(!visible)}>
+            {visible ? <EyeOff /> : <Eye />}
+          </Button>
+        </div>
         <Button disabled={working} type="submit">{working ? 'Signing in…' : 'Sign in'} <ArrowRight /></Button>
       </form>
     </div>
-  </main></div>;
+  </dialog>;
 }
 
-function Workspace({ account, updateAccount, signOut, preferences }:
-  { account: Account; updateAccount: (account: Account) => void; signOut: () => void; preferences: ReturnType<typeof useTheme> }) {
+function TeamEntry({ appearance, direct, done, error }: {
+  appearance: Appearance; direct: boolean; done: (account: Account, question: string) => void; error: string;
+}) {
+  // An empty draft opens the dialog without pre-filling the Copilot composer.
+  const [draft, setDraft] = useState<string | null>(direct ? '' : null);
+  return <>
+    <Home {...appearance} team login={question => setDraft(question ?? '')} error={draft === null ? error : ''} />
+    {draft !== null && <TeamSignIn initialError={error}
+      dismiss={() => direct ? location.replace('/') : setDraft(null)}
+      done={account => {
+        if (!direct) history.replaceState(null, '', draft ? '/team#copilot' : '/team');
+        done(account, draft);
+      }} />}
+  </>;
+}
+
+function Workspace({ account, updateAccount, signOut, preferences, initialQuestion }:
+  { account: Account; updateAccount: (account: Account) => void; signOut: () => void; preferences: ReturnType<typeof useTheme>; initialQuestion: string }) {
+  const route = useSpaceRoute(!!initialQuestion);
   const [page, setPage] = useState(readPage);
   const [health, setHealth] = useState<Health | null>(null);
-  const [mobileMenu, setMobileMenu] = useState(false);
   const [handoff, setHandoff] = useState<{ incident: Incident; nonce: number } | null>(null);
   const [error, setError] = useState('');
   const nonce = useRef(0);
-  const navToggle = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const changedPage = useRef(false);
   const selected = page === 'administration' && account.role !== 'admin' ? 'overview' : page;
@@ -105,17 +139,17 @@ function Workspace({ account, updateAccount, signOut, preferences }:
     const update = () => {
       changedPage.current = true;
       setPage(readPage());
-      setMobileMenu(false);
     };
     addEventListener('hashchange', update);
     return () => removeEventListener('hashchange', update);
   }, []);
 
   useEffect(() => {
+    if (route) return;
     document.title = `${current.title} · InfraMind AI`;
     if (changedPage.current) heading.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-  }, [current]);
+  }, [current, route]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -145,52 +179,47 @@ function Workspace({ account, updateAccount, signOut, preferences }:
     location.hash = 'copilot';
   }
 
-  return <div className="app-shell" onKeyDown={event => {
-    if (event.key === 'Escape' && mobileMenu) { setMobileMenu(false); navToggle.current?.focus(); }
-  }}>
-    <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); heading.current?.focus(); }}>Skip to content</a>
-    <div className="mobile-top"><Brand /><Button variant="outline" size="icon" aria-label={mobileMenu ? 'Close navigation' : 'Open navigation'}
-      ref={navToggle} aria-expanded={mobileMenu} aria-controls="workspace-nav" onClick={() => setMobileMenu(!mobileMenu)}>
-      {mobileMenu ? <X /> : <Menu />}</Button></div>
-    <aside className={`sidebar ${mobileMenu ? 'sidebar-open' : ''}`}>
-      <div className="desktop-brand"><Brand /></div>
-      <nav id="workspace-nav" aria-label="Workspace navigation">
-        {navigation.map(group => <div className="nav-group" key={group.label}><span>{group.label}</span>
-          {group.pages.filter(id => id !== 'administration' || account.role === 'admin').map(id => {
-            const { nav, icon: Icon } = pages[id];
-            return <a key={id} href={'#' + id} aria-current={selected === id ? 'page' : undefined} onClick={() => setMobileMenu(false)}>
-              <Icon size={17} strokeWidth={1.8} /><span>{nav}</span>{selected === id && <ChevronRight size={15} className="nav-arrow" />}</a>;
-          })}</div>)}
-      </nav>
-      <div className="side-foot"><span className="avatar">{account.email.slice(0, 2).toUpperCase()}</span>
-        <div><strong>{account.email}</strong><small>{account.role === 'admin' ? 'Administrator' : account.role}</small></div>
-        <Button variant="ghost" size="icon" aria-label="Sign out" onClick={() => void logout()}><LogOut /></Button>
-      </div>
-    </aside>
-    <main id="main-content" className="main-area">
-      <div className="topbar"><span>Workspace <ChevronRight size={15} /> <strong>{current.nav}</strong></span>
-        <div><ModelPill health={health} /><Button variant="outline" size="icon" aria-label={preferences.dark ? 'Switch to light theme' : 'Switch to dark theme'}
-          onClick={() => preferences.setTheme(preferences.dark ? 'light' : 'dark')}>{preferences.dark ? <Sun /> : <Moon />}</Button></div></div>
-      <div className="main-content">
-        <header className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{current.title}</h1><p>{current.detail}</p></div></header>
-        <Notice error text={error} />
-        {selected === 'overview' && <Overview health={health} />}
-        <div hidden={selected !== 'copilot'}><Copilot health={health} handoff={handoff} active={selected === 'copilot'} /></div>
-        <div hidden={selected !== 'knowledge'}><Knowledge account={account} /></div>
-        {selected === 'incidents' && <Incidents account={account} handoff={openIncident} />}
-        {selected === 'playground' && <Playground />}
-        {selected === 'observability' && <Observability health={health} />}
-        {selected === 'administration' && <Administration />}
-        {selected === 'settings' && <Settings health={health} account={account} theme={preferences.theme}
-          setTheme={preferences.setTheme} logout={() => void logout()} />}
-      </div>
-    </main>
-  </div>;
+  const inChat = selected === 'copilot';
+  const teamTools = (Object.keys(pages) as Page[])
+    .filter(id => id !== 'copilot' && (id !== 'administration' || account.role === 'admin'))
+    .map(id => ({ href: '#' + id, name: pages[id].nav, icon: pages[id].icon }));
+
+  const actions = <><ModelPill health={health} /><Button variant="outline" size="icon" aria-label={preferences.dark ? 'Switch to light theme' : 'Switch to dark theme'}
+          onClick={() => preferences.setTheme(preferences.dark ? 'light' : 'dark')}>{preferences.dark ? <Sun /> : <Moon />}</Button></>;
+  const footer = <div className="side-foot"><span className="avatar">{account.email.slice(0, 2).toUpperCase()}</span>
+          <div><strong>{account.email}</strong><small>{account.role === 'admin' ? 'Administrator' : account.role}</small></div>
+          <Button variant="ghost" size="icon" title="Sign out" aria-label="Sign out" onClick={() => void logout()}><LogOut /></Button>
+        </div>;
+  if (route) return <Spaces route={route} tools={teamTools} accountId={account._id} variant="team" health={health} actions={actions} footer={footer}/>;
+  return <Copilot health={health} handoff={handoff} active={inChat} initialQuestion={initialQuestion}
+    renderWorkspace={(history, chat, chatTitle, tools) => <>
+      <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); heading.current?.focus(); }}>Skip to content</a>
+      <WorkspaceShell accountId={account._id} variant="team" label="Workspace sidebar"
+        title={<><span>{inChat ? 'Copilot' : 'Workspace'}</span><ChevronRight size={15} className="workspace-breadcrumb-arrow" aria-hidden="true" />{inChat ? chatTitle : <strong>{current.nav}</strong>}</>}
+        actions={<><SpacesLink compact />{inChat && tools}{actions}</>}
+        teamTools={teamTools} navigation={close => inChat && history(close)}
+        footer={footer}>
+        <div className={inChat ? 'chat-page' : 'main-content'}>
+          <header className={inChat ? 'sr-only' : 'page-heading'}><div><h1 ref={heading} tabIndex={-1}>{current.title}</h1><p>{current.detail}</p></div></header>
+          <Notice error text={error} />
+          {selected === 'overview' && <Overview health={health} />}
+          <div hidden={!inChat}>{chat}</div>
+          <div hidden={selected !== 'knowledge'}><Knowledge account={account} /></div>
+          {selected === 'incidents' && <Incidents account={account} handoff={openIncident} />}
+          {selected === 'playground' && <Playground />}
+          {selected === 'observability' && <Observability health={health} />}
+          {selected === 'administration' && <Administration />}
+          {selected === 'settings' && <Settings health={health} account={account} theme={preferences.theme}
+            setTheme={preferences.setTheme} logout={() => void logout()} />}
+        </div>
+      </WorkspaceShell>
+    </>} />;
 }
 
 function App() {
   const preferences = useTheme();
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
+  const [initialQuestion, setInitialQuestion] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
     api<Account>('/auth/session').then(setAccount).catch(error => {
@@ -198,12 +227,16 @@ function App() {
       setAccount(null);
     });
   }, []);
-  const signOut = useRef(() => { setAccount(null); setError(''); });
+  const signOut = useRef(() => { setAccount(null); setError(''); setInitialQuestion(''); });
+  const appearance = { dark: preferences.dark, toggle: () => preferences.setTheme(preferences.dark ? 'light' : 'dark') };
+  const direct = location.pathname === '/team' || Object.hasOwn(pages, location.hash.slice(1));
+  const team = <TeamEntry appearance={appearance} direct={direct} error={error}
+    done={(account, question) => { setInitialQuestion(question); setAccount(account); }} />;
   return <MotionConfig reducedMotion="user"><LazyMotion strict features={domAnimation}>
-    {account === undefined ? <main className="loading" aria-busy="true"><Brand /><span>Opening the workspace…</span></main>
-      : account ? <Workspace account={account} updateAccount={setAccount} signOut={signOut.current} preferences={preferences} />
-        : <SignIn done={setAccount} initialError={error} />}
+    {account === undefined ? <main className="loading" aria-busy="true"><img width="40" height="40" src="/inframind.svg" alt="InfraMind" /><span>Opening the workspace…</span></main>
+      : account ? <Workspace key={account._id} account={account} updateAccount={setAccount} signOut={signOut.current} preferences={preferences} initialQuestion={initialQuestion} />
+        : direct ? team : <Entrance team={team} appearance={appearance} />}
   </LazyMotion></MotionConfig>;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(location.pathname === '/privacy' ? <Privacy/> : <App />);

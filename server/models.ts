@@ -10,6 +10,7 @@ const reindexSchema = new Schema({
 }, { _id: false });
 
 const docSchema = new Schema({
+  spaceId: objectId,
   title: { type: String, required: true },
   parts: { type: Number, required: true },
   status: { type: String, required: true, enum: ['indexing', 'ready', 'deleting'] },
@@ -75,7 +76,23 @@ const evidenceSchema = new Schema({
 const citationRangeSchema = new Schema({ start: Number, end: Number }, { _id: false });
 const citationSchema = new Schema({ sourceId: Number, at: Number, ranges: [citationRangeSchema] }, { _id: false });
 
+const lookupSchema = new Schema({
+  markdown: Boolean,
+  kind: { type: String, enum: ['web', 'location'], required: true },
+  provider: String, query: String,
+  status: { type: String, enum: ['found', 'partial', 'empty'] },
+  links: [new Schema({ title: String, url: String }, { _id: false })],
+}, { _id: false });
+
+const executionSchema = new Schema({
+  stages: [new Schema({ name: String, elapsedMs: Number }, { _id: false })],
+  elapsedMs: Number, firstTextMs: Number, evidenceCount: Number,
+  requestedParts: Number, coveredParts: Number, toolCalls: Number, model: String,
+}, { _id: false });
+
 const turnSchema = new Schema({
+  execution: { type: executionSchema, default: undefined },
+  tool: { type: lookupSchema, default: undefined },
   question: { type: String, required: true },
   answer: { type: String, required: true },
   sources: [evidenceSchema],
@@ -84,11 +101,14 @@ const turnSchema = new Schema({
 }, { _id: false });
 
 const conversationSchema = new Schema({
+  spaceId: objectId,
   ownerId: { type: objectId, required: true },
   title: { type: String, required: true },
+  pinned: Boolean,
   turns: [turnSchema],
 }, { timestamps: true, optimisticConcurrency: true });
 conversationSchema.index({ ownerId: 1, updatedAt: -1 });
+conversationSchema.index({ ownerId: 1, pinned: -1, updatedAt: -1, _id: -1 });
 
 const operationSchema = new Schema({
   kind: { type: String, required: true },
@@ -115,6 +135,20 @@ const operationSchema = new Schema({
   createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 },
 });
 
+// Physical separation keeps team queries and administrative tools out of private libraries.
+const spaceSchema = new Schema({
+  ownerId: { type: objectId, required: true },
+  name: { type: String, required: true, maxlength: 64 },
+  nameKey: { type: String, required: true },
+}, { timestamps: true });
+spaceSchema.index({ ownerId: 1, nameKey: 1 }, { unique: true });
+const privateFiles = docSchema.clone();
+privateFiles.path('spaceId').required(true);
+privateFiles.clearIndexes();
+privateFiles.index({ spaceId: 1, sourceDigest: 1 }, { unique: true });
+export const Space = model('Space', spaceSchema);
+export const SpaceFile = model('SpaceFile', privateFiles);
+export const SpaceChunk = model('SpaceChunk', chunkSchema);
 export const Document = model('Document', docSchema);
 export const Chunk = model('Chunk', chunkSchema);
 export const Incident = model('Incident', incidentSchema);

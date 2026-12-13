@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
-  ArrowRight, ArrowUpRight, BookOpen, Boxes, ChartNoAxesCombined, CircleAlert, Cylinder, Database,
+  ArrowRight, ArrowUpRight, BookOpen, ChartNoAxesCombined, CircleAlert, Cylinder,
   FileText, Fingerprint, Layers3, LifeBuoy, LockKeyhole, Plus, Radar, RefreshCw, Sparkles, Trash2, Upload,
 } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
@@ -16,18 +16,6 @@ import { useData } from './use-data';
 
 interface Counts { documents: number; chunks: number; openIncidents: number }
 
-export function NetworkArt() {
-  return <div className="network-art" aria-hidden="true">
-    <div className="network-grid" />
-    <div className="network-orbit orbit-outer" /><div className="network-orbit orbit-mid" /><div className="network-orbit orbit-inner" />
-    <span className="node node-document"><FileText size={19} /></span>
-    <span className="node node-scan"><Radar size={19} /></span>
-    <span className="node node-data"><Database size={19} /></span>
-    <span className="node node-core"><Boxes size={32} strokeWidth={1.7} /></span>
-    <span className="network-signal signal-a" /><span className="network-signal signal-b" /><span className="network-signal signal-c" />
-  </div>;
-}
-
 export function Overview({ health }: { health: Health | null }) {
   const prefersReduction = useReducedMotion();
   const overview = useData<Counts>('/overview');
@@ -40,7 +28,6 @@ export function Overview({ health }: { health: Health | null }) {
 
   return <>
     <m.section className="hero" initial={prefersReduction ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .24 }}>
-      <NetworkArt />
       <div className="hero-content">
         <h2>Infrastructure<br />troubleshooting</h2>
         <p>Investigate infrastructure issues with answers grounded in your runbooks and resolved incidents.</p>

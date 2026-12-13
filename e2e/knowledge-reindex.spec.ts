@@ -1,3 +1,4 @@
+import { signInToTeam } from './team-login';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import mongoose from 'mongoose';
@@ -14,9 +15,7 @@ test('PDF upload, reindex and visibility work with real Ollama', async ({ page, 
   test.skip(!process.env.INFRAMIND_BROWSER_OLLAMA_URL, 'Set INFRAMIND_BROWSER_OLLAMA_URL to run against loopback Ollama.');
   test.setTimeout(120_000);
   await page.goto('/#knowledge');
-  await page.getByLabel('Email address').fill('browser-test@example.test');
-  await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await signInToTeam(page);
   const upload = async (label: string, visibility: 'workspace' | 'admin') => {
     await page.getByLabel('Document title').fill(label);
     await page.getByLabel('Choose a document file').setInputFiles(fixture);
@@ -77,9 +76,7 @@ test('PDF upload, reindex and visibility work with real Ollama', async ({ page, 
   try {
     const operatorPage = await context.newPage();
     await operatorPage.goto('/#knowledge');
-    await operatorPage.getByLabel('Email address').fill(operator);
-    await operatorPage.getByLabel('Password').fill(password);
-    await operatorPage.getByRole('button', { name: 'Sign in' }).click();
+    await signInToTeam(operatorPage, operator, password);
     await expect(operatorPage.getByText(title, { exact: true })).toBeVisible();
     await expect(operatorPage.getByText(privateTitle, { exact: true })).toHaveCount(0);
     expect((await operatorPage.request.post(`/api/documents/${privateRecord._id}/reindex`, { data: {} })).status()).toBe(404);

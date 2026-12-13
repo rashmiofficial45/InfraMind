@@ -8,7 +8,8 @@ import { account, allow, authenticate, throttle } from './auth.js';
 import { HttpError, objectId, parse } from './config.js';
 import { currentIndexVersion, fileSource, prepareIndex, sourceDigest, textSource } from './document-index.js';
 import type { DocumentSource, IndexPlan } from './document-index.js';
-import { Chunk, Document } from './models.js';
+import { Chunk as TeamChunk, Document as TeamDocument, Space, SpaceChunk, SpaceFile } from './models.js';
+import { requireSpace } from './spaces.js';
 import { recordOperation } from './observability.js';
 import type { Ollama } from './ollama.js';
 import { pdfOcrEnabled } from './pdf-ocr.js';
@@ -16,6 +17,7 @@ import { logEvent } from './request-context.js';
 import { runbooks } from './samples.js';
 
 export function visibleDocuments(role: Role) {
+  if (role === 'guest') return { _id: { $in: [] } };
   return role === 'admin' ? {} : { visibility: { $ne: 'admin' } };
 }
 
@@ -30,7 +32,7 @@ const upload = multer({
 });
 
 const recordFields = 'title parts createdAt embeddingModel visibility sourceKind sampleKey indexVersion reindex reindexFailed pages ocrPages ocrEnabled unindexedPages';
-type StoredDocument = InstanceType<typeof Document>;
+type StoredDocument = InstanceType<typeof TeamDocument>;
 interface IndexTiming {
   stage: 'queue' | 'parsing' | 'embedding' | 'persistence' | 'completed';
   queueMs?: number;
@@ -110,6 +112,11 @@ async function parseSource(source: DocumentSource, signal: AbortSignal, timing: 
 }
 
 export async function reconcileDocuments() {
+  await reconcile(TeamDocument, TeamChunk);
+  await reconcile(SpaceFile, SpaceChunk);
+}
+
+async function reconcile(Document: typeof TeamDocument, Chunk: typeof TeamChunk) {
   // The single web process owns in-flight jobs. On restart, a ready document retains its active revision.
   for await (const doc of Document.find({ status: { $in: ['indexing', 'deleting'] } }).select('_id status').cursor()) {
     await Chunk.deleteMany({ documentId: doc._id });
@@ -125,8 +132,29 @@ export async function reconcileDocuments() {
   }
 }
 
-export function knowledgeRoutes(ai: Ollama, embeddingModel: string) {
-  const router = Router();
+export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = false) {
+  const router = Router({ mergeParams: true });
+  const Document = personal ? SpaceFile : TeamDocument;
+  const Chunk = personal ? SpaceChunk : TeamChunk;
+  const canWrite = personal ? allow('guest', 'viewer', 'operator', 'admin') : allow('admin', 'operator');
+  if (personal) router.use(async (req, res, next) => {
+    res.locals.spaceId = await requireSpace(account(req)._id, req.params.spaceId);
+    next();
+  });
+
+  async function scope(res: Response, viewer: { _id: string; role: Role }) {
+    if (personal) return { spaceId: await requireSpace(viewer._id, res.locals.spaceId) };
+    if (viewer.role === 'viewer' || viewer.role === 'guest') throw new HttpError(403, 'Write access is required.');
+    return visibleDocuments(viewer.role);
+  }
+
+  async function checkCapacity(spaceId: string, parts: number, replacing?: string) {
+    const docs = await SpaceFile.find({ spaceId, status: 'ready', ...(replacing && { _id: { $ne: replacing } }) })
+      .select('parts').lean();
+    if (docs.reduce((sum, file) => sum + file.parts, parts) > 5000) {
+      throw new HttpError(422, 'This space would exceed 5,000 passages. Create a new space or remove a file.');
+    }
+  }
 
   async function writeChunks(doc: Pick<StoredDocument, '_id' | 'title'>, revision: string, plan: IndexPlan,
     signal: AbortSignal, timing: IndexTiming, advance?: (completed: number) => Promise<void>) {
@@ -159,16 +187,30 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string) {
     };
   }
 
-  async function ingest(title: string, source: DocumentSource, visibility: Visibility, signal: AbortSignal, timing: IndexTiming, sampleKey?: string) {
+  async function ingest(title: string, source: DocumentSource, visibility: Visibility, signal: AbortSignal, timing: IndexTiming, sampleKey?: string, spaceId?: string) {
     const digest = sourceDigest(source);
-    const previous = await Document.findOne({ sourceDigest: digest, visibility, status: 'ready' }).select(recordFields);
+    const previous = await Document.findOne({ sourceDigest: digest, visibility, ...(spaceId && { spaceId }), status: 'ready' }).select(recordFields);
     if (previous) return { created: false, record: documentRecord(previous, embeddingModel) };
 
+    if (spaceId) {
+      // The single inference queue serializes capacity checks with writes and deletion.
+      const space = await Space.findById(spaceId).select('ownerId').lean();
+      if (!space) throw new HttpError(404, 'Space not found.');
+      const ids = await Space.distinct('_id', { ownerId: space.ownerId });
+      const [used] = await SpaceFile.aggregate([
+        { $match: { spaceId: { $in: ids } } },
+        { $group: { _id: null, bytes: { $sum: { $binarySize: '$sourceBytes' } } } },
+      ]);
+      if ((used?.bytes ?? 0) + source.bytes.length > 250 * 1024 * 1024) {
+        throw new HttpError(413, 'Your spaces have a combined 250 MB file limit. Remove a file to make room.');
+      }
+    }
     const plan = await parseSource(source, signal, timing);
+    if (spaceId) await checkCapacity(spaceId, plan.chunks.length);
     const revision = randomUUID();
     timing.stage = 'persistence';
     const doc = await Document.create({
-      title, parts: plan.chunks.length, status: 'indexing', embeddingModel, visibility, sampleKey,
+      title, spaceId, parts: plan.chunks.length, status: 'indexing', embeddingModel, visibility, sampleKey,
       sourceKind: source.kind, sourceBytes: source.bytes, sourceDigest: digest,
     });
     try {
@@ -192,16 +234,16 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string) {
 
   const writes = throttle(20, 'Document request limit reached. Try again in a minute.');
   router.get('/', async (req, res) => {
-    const documents = await Document.find({ status: 'ready', ...visibleDocuments(account(req).role) })
+    const documents = await Document.find({ status: 'ready', ...(personal ? { spaceId: res.locals.spaceId } : visibleDocuments(account(req).role)) })
       .select(recordFields).sort({ createdAt: -1 });
     res.json(documents.map(doc => documentRecord(doc, embeddingModel)));
   });
 
-  router.post('/', allow('admin', 'operator'), writes, upload.single('file'), async (req, res) => {
+  router.post('/', canWrite, writes, upload.single('file'), async (req, res) => {
     const result = await measureIndex(res, 'ingestion', async (signal, timing) => {
       timing.stage = 'parsing';
       const { title, text, visibility } = parse(docInput, req.body ?? {});
-      if (visibility === 'admin' && account(req).role !== 'admin') throw new HttpError(403, 'Administrator access is required.');
+      if (visibility === 'admin' && (personal || account(req).role !== 'admin')) throw new HttpError(403, 'Administrator access is required.');
       if (req.file && text?.trim()) throw new HttpError(400, 'Choose a file or paste text before indexing. Both inputs are filled.');
       if (!req.file && !text?.trim()) throw new HttpError(400, 'Upload a file or paste text.');
       const source = req.file ? fileSource(req.file) : textSource(text!);
@@ -211,10 +253,11 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string) {
       return ai.exclusive(async () => {
         timing.queueMs = performance.now() - queued;
         const viewer = await authenticate(req);
-        if (viewer.role === 'viewer' || (visibility === 'admin' && viewer.role !== 'admin')) {
+        await scope(res, viewer);
+        if (visibility === 'admin' && viewer.role !== 'admin') {
           throw new HttpError(403, 'Your account does not have access to this action.');
         }
-        const upload = await ingest(label, source, visibility, signal, timing);
+        const upload = await ingest(label, source, visibility, signal, timing, undefined, res.locals.spaceId);
         timing.unchanged = !upload.created;
         return upload;
       }, signal);
@@ -222,7 +265,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string) {
     res.status(result.created ? 201 : 200).json({ ...result.record, alreadyIndexed: !result.created });
   });
 
-  router.post('/samples', allow('admin', 'operator'), writes, async (req, res) => {
+  if (!personal) router.post('/samples', canWrite, writes, async (req, res) => {
     const queued = performance.now();
     const indexed = await measureIndex(res, 'ingestion', (signal, timing) => ai.exclusive(async () => {
       timing.queueMs = performance.now() - queued;
@@ -241,15 +284,14 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string) {
     res.json({ indexed });
   });
 
-  router.post('/:id/reindex', allow('admin', 'operator'), writes, async (req, res) => {
+  router.post('/:id/reindex', canWrite, writes, async (req, res) => {
     const id = parse(objectId, req.params.id);
     const queued = performance.now();
     const record = await measureIndex(res, 'reindex', (signal, timing) => ai.exclusive(async () => {
       timing.queueMs = performance.now() - queued;
       timing.stage = 'persistence';
       const viewer = await authenticate(req);
-      if (viewer.role === 'viewer') throw new HttpError(403, 'Write access is required.');
-      const filter = { _id: id, status: 'ready', ...visibleDocuments(viewer.role) };
+      const filter = { _id: id, status: 'ready', ...await scope(res, viewer) };
       const current = await Document.findOne(filter).select('+sourceBytes');
       if (!current) throw new HttpError(404, 'Document not found.');
       if (current.reindex) throw new HttpError(409, 'Re-indexing is already in progress for this document.');
@@ -271,6 +313,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string) {
       let published: StoredDocument;
       try {
         const plan = await parseSource(source, signal, timing);
+        if (personal) await checkCapacity(res.locals.spaceId, plan.chunks.length, id);
         timing.stage = 'persistence';
         const progress = await Document.updateOne(staged, { $set: { 'reindex.total': plan.chunks.length } });
         if (!progress.matchedCount) throw new HttpError(409, 'The indexing job was superseded.');
@@ -300,12 +343,11 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string) {
     res.json(record);
   });
 
-  router.delete('/:id', allow('admin', 'operator'), writes, async (req, res) => {
+  router.delete('/:id', canWrite, writes, async (req, res) => {
     const id = parse(objectId, req.params.id);
     await useRequestSignal(res, signal => ai.exclusive(async () => {
       const viewer = await authenticate(req);
-      if (viewer.role === 'viewer') throw new HttpError(403, 'Write access is required.');
-      const filter = { _id: id, status: 'ready', ...visibleDocuments(viewer.role) };
+      const filter = { _id: id, status: 'ready', ...await scope(res, viewer) };
       signal.throwIfAborted();
       const doc = await Document.findOneAndUpdate({ ...filter, reindex: null }, { status: 'deleting' });
       if (!doc) {

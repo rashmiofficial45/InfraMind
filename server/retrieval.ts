@@ -1,18 +1,38 @@
 import type { Evidence, Role, Strategy } from '../shared/contracts.js';
 import { HttpError } from './config.js';
+import { complexDemoPassages } from './demo-corpus.js';
+import { runbooks } from './samples.js';
 import { visibleDocuments } from './knowledge.js';
-import { Chunk, Document, Incident } from './models.js';
+import { Chunk as TeamChunk, Document as TeamDocument, SpaceChunk, SpaceFile, Incident } from './models.js';
 import type { Ollama } from './ollama.js';
-import { rank, validVector } from './rag.js';
+import { defaultRelevance, rank, validVector } from './rag.js';
 import type { Passage } from './rag.js';
 
 export class Retrieval {
   constructor(private ai: Ollama, private model: string, private topK = 4) {}
 
-  private async documents(role: Role, strategy: Strategy, ids?: string[], retries = 2): Promise<Passage[]> {
+  private samples?: Passage[];
+
+  private async visitorPassages(signal?: AbortSignal) {
+    if (!this.samples) {
+      const catalog: Passage[] = [
+        ...runbooks.map(({ key, title, text }): Passage => ({
+          recordId: key, passageId: key, kind: 'document', title, part: 1, text,
+        })),
+        ...complexDemoPassages,
+      ];
+      const vectors = await this.ai.embed(catalog.map(book => book.title + ' ' + book.text), signal);
+      this.samples = catalog.map((book, i) => ({ ...book, embedding: vectors[i] }));
+    }
+    return this.samples.slice();
+  }
+
+  private async documents(role: Role, strategy: Strategy, ids?: string[], retries = 2, spaceId?: string): Promise<Passage[]> {
+    const Document = spaceId ? SpaceFile : TeamDocument;
+    const Chunk = spaceId ? SpaceChunk : TeamChunk;
     const needsVector = strategy !== 'keyword';
     const eligible = {
-      status: 'ready', ...visibleDocuments(role), ...(needsVector ? { embeddingModel: this.model } : {}),
+      status: 'ready', ...(spaceId ? { spaceId } : visibleDocuments(role)), ...(needsVector ? { embeddingModel: this.model } : {}),
       ...(ids ? { _id: { $in: ids } } : {}),
     };
     const docs = await Document.find(eligible).select('_id activeRevision parts').lean();
@@ -45,7 +65,7 @@ export class Retrieval {
         .select('_id activeRevision').lean();
       if (latest.length !== incomplete.length || latest.some(doc => (doc.activeRevision ?? null) !== active.get(String(doc._id)))) {
         if (!retries) throw new HttpError(503, 'The knowledge index changed during retrieval. Try again.');
-        return this.documents(role, strategy, ids, retries - 1);
+        return this.documents(role, strategy, ids, retries - 1, spaceId);
       }
     }
     return passages;
@@ -65,12 +85,14 @@ export class Retrieval {
 
   async retrieve(query: string, role: Role, strategy: Strategy, corpus: 'all' | 'documents' | 'incidents',
       signal?: AbortSignal, onEmbedding?: (ms: number) => void,
-      onStage?: (stage: 'embedding' | 'retrieval') => void, components: string[] = []): Promise<Evidence[]> {
+      onStage?: (stage: 'embedding' | 'retrieval') => void, components: string[] = [], spaceId?: string): Promise<Evidence[]> {
     signal?.throwIfAborted();
-    const passages = corpus === 'incidents' ? [] : await this.documents(role, strategy);
+    const passages = spaceId ? await this.documents(role, strategy, undefined, 2, spaceId)
+      : role === 'guest' ? await this.visitorPassages(signal)
+      : corpus === 'incidents' ? [] : await this.documents(role, strategy);
     const needsVector = strategy !== 'keyword';
 
-    const resolved = corpus === 'documents' ? [] : await Incident.find({
+    const resolved = spaceId || role === 'guest' || corpus === 'documents' ? [] : await Incident.find({
       status: 'Resolved', resolution: { $nin: ['', null] },
     }).sort({ updatedAt: -1 }).limit(50).lean();
     signal?.throwIfAborted();
@@ -112,7 +134,16 @@ export class Retrieval {
     signal?.throwIfAborted();
     passages.push(...historical.map(({ passage }) => passage));
     const ranked = rank(query, vector, passages, this.topK, strategy);
-    const byPart = components.flatMap((part, i) => rank(part, componentVectors[i] ?? [], passages, 1, strategy));
+    // Preserve literal identifiers (e.g. DNS names, dotted versions and log codes)
+    // even when the general runbook tokenizer discards punctuation or short words.
+    if (spaceId && strategy === 'keyword') {
+      const literal = query.trim().toLowerCase();
+      const exact = passages.filter(passage => passage.text.toLowerCase().includes(literal)
+        || passage.title.toLowerCase().includes(literal));
+      ranked.unshift(...exact.slice(0, this.topK).map(passage =>
+        ({ ...passage, keyword: 1, score: 1, semantic: null })));
+    }
+    const byPart = components.flatMap((part, i) => rank(part, componentVectors[i] ?? [], passages, 1, strategy, { ...defaultRelevance, lexicalRerank: 0.25 }));
     const selected = new Map<string, typeof ranked[number]>();
     for (const passage of [...byPart, ...ranked]) {
       const key = passage.passageId ?? `${passage.kind}:${passage.recordId}:${passage.part}`;

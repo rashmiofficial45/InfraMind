@@ -3,7 +3,7 @@ import type { GenerationMetrics } from './ollama.js';
 import { Operation } from './models.js';
 import { currentRequestId, logEvent } from './request-context.js';
 
-type OperationStage = 'queue' | 'parsing' | 'embedding' | 'retrieval' | 'generation' | 'validation' | 'persistence' | 'completed';
+type OperationStage = 'queue' | 'lookup' | 'parsing' | 'embedding' | 'retrieval' | 'generation' | 'validation' | 'persistence' | 'completed';
 interface OperationDetail extends GenerationMetrics {
   stage?: OperationStage;
   errorCode?: string;

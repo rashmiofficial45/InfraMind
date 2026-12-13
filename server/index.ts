@@ -3,13 +3,13 @@ import { createApp } from './app.js';
 import { bootstrapAdmin } from './auth.js';
 import { readConfig } from './config.js';
 import { reconcileDocuments } from './knowledge.js';
-import { Document, Session, User } from './models.js';
+import { Document, Session, Space, SpaceFile, User } from './models.js';
 
 const config = readConfig();
 mongoose.set('bufferCommands', false);
 try {
   await mongoose.connect(config.uri, { serverSelectionTimeoutMS: 8000 });
-  await Promise.all([User.init(), Session.init(), Document.init()]);
+  await Promise.all([User.init(), Session.init(), Document.init(), Space.init(), SpaceFile.init()]);
   await bootstrapAdmin();
   await reconcileDocuments();
   const server = createApp(config).listen(config.port, config.host, () => {

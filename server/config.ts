@@ -1,3 +1,4 @@
+import { clerkConfig } from './clerk.js';
 import { z } from 'zod';
 
 export class HttpError extends Error {
@@ -31,6 +32,8 @@ export function readConfig(env = process.env) {
     port: Number(env.PORT || 3001),
     host: env.HOST || '127.0.0.1',
     uri: env.MONGODB_URI || 'mongodb://127.0.0.1:27017/inframind',
+    searchKey: env.BRAVE_SEARCH_API_KEY?.trim() || undefined,
+    clerk: clerkConfig(env.CLERK_PUBLISHABLE_KEY, origin?.origin),
     publicOrigin: origin?.origin,
     ollama: (env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, ''),
     chat: env.CHAT_MODEL || 'qwen3.5:4b-q4_K_M',

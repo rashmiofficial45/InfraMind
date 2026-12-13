@@ -80,7 +80,7 @@ test('the saved DNS guide renders complete blocks, marks a partial table, and gr
   assert.match(html, /<h2>📌 1\. The short answer<\/h2>\s*<p><strong>DNS connects hostnames to infrastructure\.<\/strong>/);
   assert.match(html, /<h2>🧾 2\. My actual setup<\/h2>[\s\S]*<td>Registered domain<\/td>/);
   assert.match(html, /<li>CNAME · <code>docs<\/code> · <code>docs-host\.example\.com<\/code><\/li>/);
-  assert.match(html, /<h3>Case C — Redeploying my portfolio<\/h3>\s*<pre><code[^>]*>Git push → Build/);
+  assert.match(html, /<h3>Case C — Redeploying my portfolio<\/h3>\s*<div class="code-frame"><div class="code-toolbar">.*?aria-label="Copy code".*?<\/div><pre><code[^>]*>Git push → Build/);
   assert.doesNotMatch(html, /Case D — Connecting external|203\.0\.113\.10/);
   assert.equal((html.match(/aria-label="Source \d: DNS guide"/g) ?? []).length, 3);
 });

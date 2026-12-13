@@ -1,0 +1,57 @@
+import { numericPlan } from './quantities.js';
+import { mixedLookup, type LookupMode } from '../shared/lookup.js';
+
+import { contextualQuery, questionComponents } from './grounding.js';
+import type { AnswerStyle } from '../shared/answer-style.js';
+
+export function planDocumentQuestion(original: string, history: string[], style: AnswerStyle) {
+  const previous = history.at(-1);
+  const other = /^what about the other one[?.!]*$/i.test(original);
+  let resolved = contextualQuery(original, previous);
+  if (other && previous) {
+    // Resolve only an explicit pair in a recent user question. Never source
+    // new context from previous model output or evidence snapshots.
+    const pair = history.slice(-4, -1).reverse().map(questionComponents).find(parts => parts.length === 2);
+    if (pair) {
+      const shared = pair[0].toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter(term =>
+        pair[1].toLowerCase().match(/[\p{L}\p{N}]+/gu)?.includes(term)) ?? [];
+      const distinguishes = pair.map(part => (part.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+        .filter(term => !shared.includes(term)));
+      const tokens: string[] = previous.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+      const [left, right] = distinguishes.map(terms => terms.length > 0 && terms.every(term => tokens.includes(term)));
+      if (left !== right) resolved = 'What is ' + pair[left ? 1 : 0] + '?';
+    }
+  }
+  const clean = resolved.replace(/\s+(?:as|in|using) (?:an? )?(?:markdown table|table|checklist|outline|bullet points?)[?.!]*$/i, '');
+  const parts = questionComponents(clean.split('\n')[0]);
+  const owner = /^who owns (.+?)[?.!]*$/i.exec(parts[0] ?? '')?.[1];
+  if (owner) {
+    for (let index = 1; index < parts.length; index++) {
+      parts[index] = parts[index].replace(/\bdoes it deploy\b/i, 'does ' + owner + ' deploy');
+    }
+  }
+  return {
+    original, resolved, style, tool: 'documents' as const,
+    complexity: parts.length > 1 || /\bby how many\b/i.test(original) ? 'reasoning' as const : 'fast' as const,
+    requirements: parts,
+    needsClarification: other && resolved === original,
+  };
+}
+
+type Task = { id: string; tool: 'retrieve' | 'calculate' | 'web' | 'location' | 'combine'; dependsOn: string[] };
+
+// An explicit separator confines external traffic to the public clause.
+export function executionPlan(question: string, mode: LookupMode) {
+  const split = mixedLookup(question, mode);
+  const document = split?.document ?? question;
+  const external = split?.external;
+  const numeric = numericPlan(document);
+  const parts = numeric?.parts ?? questionComponents(document);
+  const tasks: Task[] = (parts.length ? parts : [document]).map((_, i) => ({ id: 'source' + i, tool: 'retrieve', dependsOn: [] }));
+  if (numeric) tasks.push({ id: 'result', tool: 'calculate', dependsOn: tasks.map(task => task.id) });
+  if (external) {
+    tasks.push({ id: 'public', tool: external.kind, dependsOn: [] });
+    tasks.push({ id: 'answer', tool: 'combine', dependsOn: numeric ? ['result', 'public'] : tasks.map(task => task.id) });
+  }
+  return { tasks, document, external, numeric, mixed: Boolean(split) };
+}

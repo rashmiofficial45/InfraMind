@@ -1,10 +1,9 @@
+import { signInToTeam } from './team-login';
 import { expect, test } from '@playwright/test';
 
 test('local user can sign in, recover an upload draft and see an honest empty-corpus response', async ({ page }) => {
   await page.goto('/#knowledge');
-  await page.getByLabel('Email address').fill('browser-test@example.test');
-  await page.getByLabel('Password').fill('synthetic-browser-test-password');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await signInToTeam(page);
 
   const submit = page.getByRole('button', { name: 'Index document' });
   await expect(submit).toBeDisabled();
@@ -19,22 +18,21 @@ test('local user can sign in, recover an upload draft and see an honest empty-co
   await expect(pasted).toHaveValue('Synthetic workspace text.');
   await expect(submit).toBeEnabled();
 
-  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Open sidebar' }).click();
   await page.getByRole('link', { name: 'Copilot', exact: true }).click();
   await page.getByRole('textbox', { name: 'Your question' }).fill('What is the synthetic alert threshold?');
   await page.getByRole('button', { name: 'Send question' }).click();
   await expect(page.locator('.message-answer')).toContainText('The available evidence does not answer this question.');
 
-  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Open sidebar' }).click();
+  await page.getByText('Workspace tools', { exact: true }).click();
   await page.getByRole('link', { name: 'Knowledge base', exact: true }).click();
   await expect(pasted).toHaveValue('Synthetic workspace text.');
 });
 
 test('runbook formatting and preview checklist edits survive submission', async ({ page }) => {
   await page.goto('/#knowledge');
-  await page.getByLabel('Email address').fill('browser-test@example.test');
-  await page.getByLabel('Password').fill('synthetic-browser-test-password');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await signInToTeam(page);
 
   const draft = page.getByRole('textbox', { name: 'Or paste text' });
   const format = page.getByRole('group', { name: 'Runbook formatting' });

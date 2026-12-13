@@ -3,7 +3,7 @@ export const priorities = ['P1', 'P2', 'P3', 'P4'] as const;
 export const incidentStatuses = ['Open', 'Investigating', 'Resolved'] as const;
 export const strategies = ['hybrid', 'semantic', 'keyword'] as const;
 
-export type Role = typeof roles[number];
+export type Role = typeof roles[number] | 'guest';
 export type Priority = typeof priorities[number];
 export type IncidentStatus = typeof incidentStatuses[number];
 export type Strategy = typeof strategies[number];
@@ -14,6 +14,13 @@ export interface Account {
   email: string;
   role: Role;
   disabled?: boolean;
+}
+
+export interface SpaceRecord {
+  _id: string;
+  name: string;
+  files: number;
+  parts: number;
 }
 
 export interface DocumentRecord {
@@ -62,6 +69,8 @@ export interface Citation {
 }
 
 export interface Turn {
+  execution?: import('./execution.js').ExecutionDetails;
+  tool?: import('./lookup.js').ToolResult;
   question: string;
   answer: string;
   sources: Evidence[];
@@ -70,13 +79,16 @@ export interface Turn {
 }
 
 export interface Conversation {
+  spaceId?: string;
   _id: string;
   title: string;
+  pinned?: boolean;
   updatedAt: string;
   turns?: Turn[];
 }
 
 export interface Health {
+  searchProvider?: 'Brave Search' | 'Wikipedia';
   database: boolean;
   ollama: boolean;
   chatReady: boolean;

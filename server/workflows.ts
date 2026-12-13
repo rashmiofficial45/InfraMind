@@ -1,43 +1,83 @@
+import type { ExecutionDetails } from '../shared/execution.js';
 import { once } from 'node:events';
 import { Router } from 'express';
 import { z } from 'zod';
+import { lookupModes, publicLookup, type PublicLookup, type ToolResult } from '../shared/lookup.js';
+import { mentionsPlace, provider, runLookup } from './lookup.js';
 import { strategies } from '../shared/contracts.js';
 import type { Citation, Evidence, Turn } from '../shared/contracts.js';
 import { account, authenticate, throttle } from './auth.js';
-import { requestedAnswerFormat } from './answer-format.js';
+import { answerStyles } from '../shared/answer-style.js';
+import { presentationFor } from './answer-layout.js';
 import { HttpError, objectId, parse, requiredText } from './config.js';
 import { visibleDocuments } from './knowledge.js';
-import { Conversation, Document, Incident } from './models.js';
+import { requireSpace, withSpaceWrite } from './spaces.js';
+import { Conversation, Document, Incident, SpaceFile } from './models.js';
 import { recordOperation } from './observability.js';
 import type { GenerationMetrics, Ollama } from './ollama.js';
-import { abstention, questionComponents, componentPrompt, contextualQuery, linePrompt, needsClarification,
+import { abstention, componentPrompt, durationComparison, linePrompt, needsClarification,
   planComponentEvidence, planEvidence, readComponentSelection, readLineSelection } from './grounding.js';
+import { numericAnswer } from './quantities.js';
+import { demoQuestions } from '../shared/demo.js';
+import { executionPlan, planDocumentQuestion } from './chat-plan.js';
 import type { Retrieval } from './retrieval.js';
 import { runbooks, unrelatedQuestions } from './samples.js';
 
 const searchInput = z.object({
+  spaceId: objectId.optional(),
   query: requiredText(2000),
   strategy: z.enum(strategies).default('hybrid'),
   corpus: z.enum(['all', 'documents', 'incidents']).default('all'),
 });
 
 export const conversationRoutes = Router();
+const historyQuery = z.object({
+  scope: z.literal('all').optional(),
+  spaceId: objectId.optional(),
+  q: z.string().trim().max(80).optional(),
+  offset: z.string().regex(/^\d{1,9}$/).transform(Number).optional(),
+});
+const chatChanges = z.strictObject({
+  title: requiredText(80).optional(),
+  pinned: z.boolean().optional(),
+}).refine(input => input.title !== undefined || input.pinned !== undefined, 'Choose a title or pin status.');
+
 conversationRoutes.get('/', async (req, res) => {
-  res.json(await Conversation.find({ ownerId: account(req)._id })
-    .select('title updatedAt').sort({ updatedAt: -1 }).limit(50).lean());
+  const { q, offset, spaceId, scope } = parse(historyQuery, req.query);
+  if (spaceId) await requireSpace(account(req)._id, spaceId);
+  const query = Conversation.find({ ownerId: account(req)._id, ...(spaceId || !scope ? { spaceId: spaceId ?? null } : {}) });
+  if (q) query.where('title').regex(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+  res.json(await query.select('title updatedAt pinned spaceId')
+    .sort({ pinned: -1, updatedAt: -1, _id: -1 }).skip(offset ?? 0).limit(50).lean());
+});
+conversationRoutes.patch('/:id', async (req, res) => {
+  const _id = parse(objectId, req.params.id);
+  const { title, pinned } = parse(chatChanges, req.body);
+  // Missing pin values keep unpinned and pre-existing chats in the same chronological group.
+  const updated = await Conversation.findOneAndUpdate({ _id, ownerId: account(req)._id }, {
+    ...(title && { title }),
+    ...(pinned === true && { pinned: true }),
+    ...(pinned === false && { $unset: { pinned: 1 } }),
+  }, { new: true, timestamps: false }).select('title updatedAt pinned spaceId').lean();
+  if (!updated) throw new HttpError(404, 'Conversation not found.');
+  res.json(updated);
 });
 conversationRoutes.get('/:id', async (req, res) => {
   const viewer = account(req);
   const _id = parse(objectId, req.params.id);
   const conversation = await Conversation.findOne({ _id, ownerId: viewer._id }).lean();
   if (!conversation) throw new HttpError(404, 'Conversation not found.');
+  if (viewer.role === 'guest' && !conversation.spaceId) {
+    res.json(conversation);
+    return;
+  }
   const sources = conversation.turns.flatMap(turn => turn.sources);
   const [docs, incidents] = await Promise.all([
-    Document.find({
+    (conversation.spaceId ? SpaceFile : Document).find({
       _id: { $in: sources.filter(source => source.kind === 'document').map(source => source.recordId) },
-      status: 'ready', ...visibleDocuments(viewer.role),
+      status: 'ready', ...(conversation.spaceId ? { spaceId: conversation.spaceId } : visibleDocuments(viewer.role)),
     }).select('_id').lean(),
-    Incident.find({
+    conversation.spaceId ? [] : Incident.find({
       _id: { $in: sources.filter(source => source.kind === 'incident').map(source => source.recordId) },
       status: 'Resolved',
     }).select('_id').lean(),
@@ -46,7 +86,7 @@ conversationRoutes.get('/:id', async (req, res) => {
   const turns = conversation.turns.map(turn => turn.sources.every(source => accessible.has(source.recordId || ''))
     ? turn
     : { ...turn, answer: 'This answer is unavailable because a source was removed or is no longer accessible.', state: 'abstained',
-      sources: [], citations: [] });
+      sources: [], citations: [], execution: undefined });
   res.json({ ...conversation, turns: turns.map(turn => ({ ...turn, state: turn.state === 'insufficient' ? 'abstained' : turn.state })) });
 });
 conversationRoutes.delete('/:id', async (req, res) => {
@@ -56,12 +96,26 @@ conversationRoutes.delete('/:id', async (req, res) => {
   res.sendStatus(204);
 });
 
-export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string) {
+export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, searchKey?: string, demo = false) {
   const router = Router();
   const aiLimit = throttle(15, 'AI request limit reached. Try again in a minute.');
 
+  if (demo) {
+    let active = 0;
+    router.use((req, res, next) => {
+      if (req.method !== 'POST' || req.path !== '/chat') throw new HttpError(404, 'Unknown demo route.');
+      const { index } = parse(z.strictObject({ index: z.number().int().min(0).max(demoQuestions.length - 1) }), req.body);
+      if (active >= 2) throw new HttpError(429, 'Demo is busy. Try again shortly.');
+      active++;
+      res.once('close', () => { active--; });
+      req.visitor = { role: 'guest', _id: 'guest-demo', email: 'Demo' };
+      req.body = demoQuestions[index];
+      next();
+    });
+  }
+
   router.post('/retrieve', aiLimit, async (req, res) => {
-    const { query, strategy, corpus } = parse(searchInput, req.body);
+    const { query, strategy, corpus, spaceId } = parse(searchInput, req.body);
     const controller = new AbortController();
     const disconnect = () => controller.abort();
     res.once('close', disconnect);
@@ -72,11 +126,14 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string) 
     let embeddingMs: number | undefined;
     let stage: 'queue' | 'retrieval' | 'embedding' = 'queue';
     const search = async () => {
-      const role = (await authenticate(req)).role;
+      const viewer = await authenticate(req);
+      const role = viewer.role;
+      if (spaceId) await requireSpace(viewer._id, spaceId);
+      if (role === 'guest' && !spaceId) throw new HttpError(403, 'Select a space first.');
       stage = 'retrieval';
       startedRetrieval = performance.now();
       return retrieval.retrieve(query, role, strategy, corpus, signal,
-        ms => { embeddingMs = ms; }, current => { stage = current; });
+        ms => { embeddingMs = ms; }, current => { stage = current; }, [], spaceId);
     };
     try {
       const sources = strategy === 'keyword' ? await search() : await ai.exclusive(search, signal);
@@ -146,7 +203,9 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string) 
 
   router.post('/chat', aiLimit, async (req, res) => {
     const input = parse(z.object({
-      question: requiredText(2000), conversationId: objectId.optional(), incidentId: objectId.optional(),
+      mode: z.enum(lookupModes).default('private'),
+      style: z.enum(answerStyles).default('auto'),
+      question: requiredText(2000), conversationId: objectId.optional(), spaceId: objectId.optional(), incidentId: objectId.optional(),
     }), req.body);
     const controller = new AbortController();
     const disconnect = () => controller.abort();
@@ -155,7 +214,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string) 
     const { signal } = controller;
     const start = performance.now();
     let outcome = 'failed';
-    let stage: 'queue' | 'retrieval' | 'embedding' | 'generation' | 'validation' | 'persistence' = 'queue';
+    let stage: 'queue' | 'retrieval' | 'embedding' | 'generation' | 'validation' | 'lookup' | 'persistence' = 'queue';
     let startedRetrieval: number | undefined;
     let retrievalMs: number | undefined;
     let sourceCount: number | undefined;
@@ -165,6 +224,13 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string) 
     let embeddingMs: number | undefined;
     let firstResponseMs: number | undefined;
 
+    const stages: ExecutionDetails['stages'] = [];
+    let requestedParts = 1;
+    let coveredParts: number | undefined;
+    let modelUsed: string | undefined;
+    let toolCalls = 0;
+    const observe = (name: string, started: number) => stages.push({ name, elapsedMs: Math.round(performance.now() - started) });
+
     async function send(type: string, details: object = {}) {
       signal.throwIfAborted();
       if (!res.write(`data: ${JSON.stringify({ type, ...details })}\n\n`)) {
@@ -172,83 +238,226 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string) 
       }
     }
 
+    function begin() {
+      if (!res.headersSent) res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' }).flushHeaders();
+    }
+
     try {
-      await ai.exclusive(async () => {
+      const direct = input.mode === 'location' || input.mode === 'web';
+      const presentation = presentationFor(input.question, input.style);
+      const tasks = executionPlan(input.question, input.mode);
+      const lookup = tasks.mixed || /;\s*(?:web|location):/i.test(input.question) ? undefined : publicLookup(input.question, input.mode);
+      if (tasks.mixed && !tasks.external) throw new HttpError(400, 'Choose a short, non-sensitive public clause.');
+      if (input.incidentId && input.mode !== 'private') throw new HttpError(400, 'Incident questions stay private.');
+      if (direct && !lookup) throw new HttpError(400, 'Use a short public query without private information.');
+      const prepare = async () => {
         queueMs = performance.now() - start;
         const viewer = await authenticate(req);
+        if (input.spaceId) await requireSpace(viewer._id, input.spaceId);
         const existing = input.conversationId ? await Conversation.findOne({
-          _id: input.conversationId, ownerId: viewer._id,
+          _id: input.conversationId, ownerId: viewer._id, spaceId: input.spaceId ?? null,
         }) : null;
         if (input.conversationId && !existing) throw new HttpError(404, 'Conversation not found.');
         if (existing && existing.turns.length >= 40) throw new HttpError(409, 'This conversation has 40 turns. Start a new chat.');
+        if ((input.spaceId || viewer.role === 'guest') && input.incidentId) throw new HttpError(403, 'Private incident.');
         const incident = input.incidentId ? await Incident.findById(input.incidentId).select('title description').lean() : null;
         if (input.incidentId && !incident) throw new HttpError(404, 'Incident not found.');
-        const incidentContext = incident ? `\nIncident: ${incident.title} — ${incident.description.slice(0, 700)}` : '';
-        const question = contextualQuery(input.question, existing?.turns.at(-1)?.question) + incidentContext;
-        const parts = questionComponents(input.question);
-        stage = 'retrieval';
-        startedRetrieval = performance.now();
-        const sources = needsClarification(question) ? [] : await retrieval.retrieve(
-          question, viewer.role, 'hybrid', 'all', signal, ms => { embeddingMs = ms; }, current => { stage = current; }, parts,
-        );
-        retrievalMs = performance.now() - startedRetrieval;
-        sourceCount = sources.length;
-        res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' }).flushHeaders();
-        await send('sources', { sources });
+        const finish = async (answer: string, state: Turn['state'], citedSources: Evidence[], citations: Citation[], tool?: ToolResult) => {
+          citationCount = citations.length;
+          await send('citations', { citations, sources: citedSources, tool });
+          firstResponseMs = performance.now() - start;
+          for (const [index, excerpt] of answer.split('\n\n').entries()) {
+            await send('token', { text: index ? '\n\n' + excerpt : excerpt });
+          }
 
+          signal.throwIfAborted();
+          stage = 'persistence';
+
+          const execution: ExecutionDetails = {
+            stages, elapsedMs: Math.round(performance.now() - start), firstTextMs: Math.round(firstResponseMs),
+            evidenceCount: sourceCount ?? tool?.links.length ?? 0, requestedParts, coveredParts, toolCalls, model: modelUsed,
+          };
+          if (demo) {
+            await send('done', { answer, state, sources: citedSources, citations, tool, execution });
+            res.end();
+            outcome = state;
+            return;
+          }
+          const saved = existing ?? new Conversation({ ownerId: viewer._id, spaceId: input.spaceId, title: input.question.slice(0, 80) });
+          saved.turns.push({ question: input.question, answer, sources: citedSources, citations, state, tool, execution });
+          await saved.save();
+          outcome = state;
+          await recordOperation('chat', outcome, start, {
+            stage: 'completed', retrievalMs, embeddingMs, queueMs, firstResponseMs, sourceCount, citationCount, ...performanceDetails,
+          });
+          await send('done', { conversationId: saved._id, answer, state, sources: citedSources, citations, tool, execution });
+          res.end();
+        };
+
+        // Never wait for a network provider while holding the model queue. A
+        // space can be deleted in the meantime, so serialize the final write
+        // with space deletion and check access again after the lookup.
+        const outside = (call: PublicLookup) => async () => {
+          stage = 'lookup';
+          const started = performance.now();
+          await send('tool', { ...call, provider: provider(call.kind, searchKey) });
+          const { tool, answer, modelUsed: lookupModel, metrics, requests } = await runLookup(call, signal, ai, searchKey, presentation);
+          modelUsed = lookupModel ?? modelUsed;
+          toolCalls += requests;
+          if (metrics) performanceDetails = metrics;
+          observe('Public lookup', started);
+          await recordOperation(call.kind, tool.status, started, { stage: 'completed', sourceCount: tool.links.length });
+          const save = async () => {
+            const owner = await authenticate(req);
+            if (input.spaceId) await requireSpace(owner._id, input.spaceId);
+            await finish(answer, tool.status === 'found' ? 'answered' : tool.status === 'partial' ? 'partial' : 'abstained', [], [], tool);
+          };
+          if (input.spaceId) await withSpaceWrite(input.spaceId, save, signal);
+          else await save();
+        };
+        if (direct && lookup) {
+          begin();
+          return outside(lookup);
+        }
+        const planningStarted = performance.now();
+        const history = (existing?.turns ?? []).slice(-4);
+        const recent = history.slice(history.map(turn => Boolean(turn.tool)).lastIndexOf(true) + 1);
+        const queryPlan = planDocumentQuestion(tasks.document, demo ? [...(req.body.history ?? [])] : recent.map(turn => turn.question), input.style);
+        const incidentContext = incident ? `\nIncident: ${incident.title} — ${incident.description.slice(0, 700)}` : '';
+        const question = queryPlan.resolved + incidentContext;
+        const parts = tasks.numeric?.parts ?? queryPlan.requirements;
+        requestedParts = parts.length || 1;
+        observe('Context and query planning', planningStarted);
         let state: Turn['state'] = 'abstained';
         let answer = abstention;
         let citations: Citation[] = [];
-        const plan = planEvidence(sources, input.question, question);
-        const scoped = parts.length ? planComponentEvidence(sources, parts) : undefined;
-        if (plan.conflict && !plan.lines.length) {
-          answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
+        let sources: Evidence[] = [];
+        // Overlap provider I/O with retrieval. A public model selection must
+        // wait for the document slot to be released, so join outside exclusive().
+        const call = tasks.external;
+        const publicStarted = performance.now();
+        if (call) {
+          begin();
+          await send('tool', { ...call, provider: provider(call.kind, searchKey) });
         }
-        if ((scoped?.lines ?? plan.lines).length) {
-          const format = requestedAnswerFormat(plan.question.split(/\n(?:Previous topic|Incident):/)[0]);
-          let proposal = '';
-          stage = 'generation';
-          const prompt = scoped ? componentPrompt(question, scoped) : linePrompt(plan.question, plan.lines, format);
-          performanceDetails = await ai.generate(prompt, async token => {
-            proposal += token;
-          }, signal, 'lines');
-          stage = 'validation';
-          const coverage = scoped && readComponentSelection(proposal, scoped, sources);
-          const checked = coverage?.selection ?? readLineSelection(proposal, plan.lines, sources, format, plan.question);
-          if (checked.state === 'invalid') {
-            throw new HttpError(502, 'Ollama returned an invalid grounded response.', 'INVALID_MODEL_RESPONSE');
-          }
-          if (checked.state === 'answered') {
-            state = plan.partial || coverage?.missing.length ? 'partial' : 'answered';
-            answer = checked.text;
-            if (coverage?.missing.length) {
-              answer += '\n\nInsufficient verified evidence for question item ' + coverage.missing.join(', ') + '.';
-            }
-            citations = checked.citations;
-          }
-        }
-        citationCount = citations.length;
-        const citedIds = new Set(citations.map(citation => citation.sourceId));
-        const citedSources = sources.filter(source => citedIds.has(source.id));
-        // The browser receives only validated evidence, never provisional model text.
-        await send('citations', { citations, sources: citedSources });
-        firstResponseMs = performance.now() - start;
-        for (const [index, excerpt] of answer.split('\n\n').entries()) {
-          await send('token', { text: index ? '\n\n' + excerpt : excerpt });
-        }
+        const pending = call && runLookup(call, signal, ai, searchKey, presentation).then(
+          value => { observe('Public lookup', publicStarted); return { value }; },
+          (error: unknown) => { observe('Public lookup failed', publicStarted); return { error }; },
+        );
+        let documentFailed = false;
+        try {
+          stage = 'retrieval';
+          startedRetrieval = performance.now();
+          const ambiguous = queryPlan.needsClarification || needsClarification(question);
+          const retrieved = ambiguous ? [] : await retrieval.retrieve(
+            question, viewer.role, 'hybrid', 'all', signal, ms => { embeddingMs = ms; }, current => { stage = current; }, parts, input.spaceId,
+          );
+          retrievalMs = performance.now() - startedRetrieval;
+          if (!ambiguous) observe('Document retrieval', startedRetrieval);
+          // A near vector match alone is not evidence about a named place.
+          sources = lookup?.kind === 'location'
+            ? retrieved.filter(source => (lookup.places ?? [lookup.query]).some(place => mentionsPlace(place, source.title + ' ' + source.text))) : retrieved;
+          sourceCount = sources.length;
+          begin();
+          await send('sources', { sources });
 
-        signal.throwIfAborted();
-        stage = 'persistence';
-        const saved = existing ?? new Conversation({ ownerId: viewer._id, title: input.question.slice(0, 80) });
-        saved.turns.push({ question: input.question, answer, sources: citedSources, citations, state });
-        await saved.save();
-        outcome = state;
-        await recordOperation('chat', outcome, start, {
-          stage: 'completed', retrievalMs, embeddingMs, queueMs, firstResponseMs, sourceCount, citationCount, ...performanceDetails,
-        });
-        await send('done', { conversationId: saved._id, answer, state, sources: citedSources, citations });
-        res.end();
-      }, signal);
+          const evidenceStarted = performance.now();
+          const plan = planEvidence(sources, queryPlan.resolved.split('\n')[0], question);
+          const computed = tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
+            : durationComparison(queryPlan.resolved, sources, presentation);
+          const scoped = parts.length ? planComponentEvidence(sources, parts) : undefined;
+          if (plan.conflict && !plan.lines.length) {
+            answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
+          }
+          if (!computed) observe('Evidence selection', evidenceStarted);
+          if (queryPlan.needsClarification) answer = 'Which service or option do you mean?';
+          if (computed) {
+            answer = computed.text;
+            citations = computed.citations;
+            state = 'partial' in computed && computed.partial ? 'partial' : 'answered';
+            if (state === 'answered') coveredParts = requestedParts;
+            observe('Calculation and citation verification', evidenceStarted);
+          } else if (!tasks.numeric && (scoped?.lines ?? plan.lines).length) {
+            const { format } = presentation;
+            let proposal = '';
+            stage = 'generation';
+            const prompt = scoped ? componentPrompt(question, scoped, presentation) : linePrompt(plan.question, plan.lines, format, presentation);
+            const unique = scoped && scoped.groups.every(group => group.ids.length <= 1)
+              ? [...new Set(scoped.groups.flatMap(group => group.ids))] : [];
+            if (unique.length && scoped?.groups.every(group => group.ids.length === 1) && unique.length === scoped.groups.length) {
+              proposal = JSON.stringify({ lines: unique });
+            } else {
+              const generationStarted = performance.now();
+              modelUsed = ai.chatModel;
+              performanceDetails = await ai.generate(prompt, async token => {
+                proposal += token;
+              }, signal, 'lines');
+              observe('Model evidence selection', generationStarted);
+            }
+            stage = 'validation';
+            const validationStarted = performance.now();
+            const coverage = scoped && readComponentSelection(proposal, scoped, sources, presentation);
+            const checked = coverage?.selection ?? readLineSelection(proposal, plan.lines, sources, format, plan.question, presentation);
+            observe('Citation verification and rendering', validationStarted);
+            if (coverage && checked.state === 'answered') coveredParts = requestedParts - coverage.missing.length;
+            if (checked.state === 'invalid') {
+              throw new HttpError(502, 'Ollama returned an invalid grounded response.', 'INVALID_MODEL_RESPONSE');
+            }
+            if (checked.state === 'answered') {
+              state = plan.partial || coverage?.missing.length ? 'partial' : 'answered';
+              answer = checked.text;
+              if (coverage?.missing.length) {
+                answer += '\n\nInsufficient verified evidence for question item ' + coverage.missing.join(', ') + '.';
+              }
+              citations = checked.citations;
+            }
+          }
+        } catch (error) {
+          signal.throwIfAborted();
+          if (!pending || !(error instanceof HttpError) || error.status < 500) throw error;
+          documentFailed = true;
+          observe('Document processing failed', startedRetrieval ?? planningStarted);
+          answer = 'Document processing is temporarily unavailable.';
+          state = 'abstained';
+          citations = [];
+        }
+        const citedIds = new Set(citations.map(citation => citation.sourceId));
+        if (lookup && state === 'abstained' && answer === abstention) return outside(lookup);
+        const cited = sources.filter(source => citedIds.has(source.id));
+        if (pending) {
+          return async () => {
+            stage = 'lookup';
+            const response = await pending;
+            signal.throwIfAborted();
+            if ('error' in response && !(response.error instanceof HttpError)) throw response.error;
+            const result = 'value' in response ? response.value : undefined;
+            modelUsed ??= result?.modelUsed;
+            toolCalls += result?.requests ?? 1;
+            requestedParts++;
+            if (coveredParts === undefined && (state !== 'partial' || !citations.length)) {
+              coveredParts = state === 'answered' ? requestedParts - 1 : 0;
+            }
+            if (coveredParts !== undefined && result?.tool.status === 'found') coveredParts++;
+            const publicText = result?.answer ?? 'The public lookup failed. Try again later.';
+            const complete = state === 'answered' && result?.tool.status === 'found';
+            const supported = state !== 'abstained' || (result && result.tool.status !== 'empty');
+            if (!supported && (documentFailed || !result)) {
+              throw new HttpError(503, 'No result was available after a processing failure.');
+            }
+            const save = async () => {
+              const owner = await authenticate(req);
+              if (input.spaceId) await requireSpace(owner._id, input.spaceId);
+              await finish(answer + '\n\n## Public lookup\n\n' + publicText,
+                complete ? 'answered' : supported ? 'partial' : 'abstained', cited, citations, result?.tool);
+            };
+            if (input.spaceId) await withSpaceWrite(input.spaceId, save, signal);
+            else await save();
+          };
+        }
+        await finish(answer, state, cited, citations);
+      };
+      const online = direct ? await prepare() : await ai.exclusive(prepare, signal);
+      await online?.();
     } catch (error) {
       const errorCode = signal.aborted ? 'CLIENT_CANCELLED' : error instanceof HttpError && error.code
         ? error.code : `${stage.toUpperCase()}_FAILED`;

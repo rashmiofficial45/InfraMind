@@ -1,0 +1,2 @@
+Harbor west is owned by Maple team. Harbor west deploys on Fridays at 21:10 UTC. West maintenance lasts 50 minutes. Harbor west uses a retry limit of five attempts and a timeout of 75 seconds.
+The west queue can resume below 12 jobs after validation. The west snapshot tag is amber.

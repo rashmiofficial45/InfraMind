@@ -43,6 +43,20 @@ function hasFormatting(node: RootContent) {
   return node.type !== 'paragraph' || node.children.some(child => child.type !== 'text');
 }
 
+// Only promote standalone code. Never synthesize a command from prose.
+export function snippetLanguage(text: string) {
+  if (/^(?:npm (?:run|test|install)\b|pnpm (?:run|test|install)\b|git (?:status|log|diff)\b|ls -|df -|dig |curl -)[^\n]*$/.test(text)) return 'sh';
+  // A following line of prose must not become part of a copyable command.
+  if (/^(?:async +)?def |^print\(|^(?:(?:export |async )*function |(?:const|let|var) |console\.)/.test(text)
+    && text.split('\n').slice(1).some(line => /^[A-Za-z]+ +[A-Za-z ]+[.?!]$/.test(line))) return;
+  if (/^(?:async +)?def \w+\(.*\).*:|^print\(.*\)$/.test(text)) return 'python';
+  if (/^(?:(?:export |async )*function \w+\s*\(|(?:const|let|var) [\w$]+ *= |console\.(?:log|error)\()/.test(text)) return 'javascript';
+  if (/^SELECT\b[\s\S]+\bFROM\s+\w/i.test(text) && /;\s*$/.test(text)) return 'sql';
+  if (/^[{[]/.test(text)) {
+    try { JSON.parse(text); return 'json'; } catch { return; }
+  }
+}
+
 export function quoteRunbook(text: string) {
   const blocks = runbookBlocks(text);
   if (blocks.length <= 1 && !blocks.some(block => hasFormatting(block.node)) && !/ {2,}\n|\\\n/.test(text)) return undefined;
@@ -132,6 +146,7 @@ function legacyExcerpts(text: string) {
 export function structuredExcerpts(text: string, limit: number) {
   const blocks = runbookBlocks(text);
   if (!text.includes('\n')) {
+    if (snippetLanguage(text)) return [text];
     const legacy = legacyExcerpts(text);
     if (legacy) return legacy;
     if (!blocks.some(block => hasFormatting(block.node))) return undefined;
@@ -148,7 +163,9 @@ export function structuredExcerpts(text: string, limit: number) {
       continue;
     }
     const withHeading = headingStart !== undefined && block.end - headingStart <= limit;
-    if (hasFormatting(block.node)) {
+    if (block.node.type === 'paragraph' && snippetLanguage(text.slice(block.start, block.end))) {
+      excerpts.push(text.slice(block.start, block.end));
+    } else if (hasFormatting(block.node)) {
       excerpts.push(text.slice(withHeading ? headingStart : block.start, block.end));
     } else {
       excerpts.push(...text.slice(block.start, block.end).trim().split(/(?<=[.!?])\s+/));

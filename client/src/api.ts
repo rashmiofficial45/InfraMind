@@ -1,7 +1,9 @@
+import type { LookupMode, PublicLookup, ToolResult } from '../../shared/lookup';
+import type { AnswerStyle } from '../../shared/answer-style';
 import type { Citation, Evidence, Turn } from '../../shared/contracts';
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public retryAfter?: number) { super(message); }
 }
 
 const offline = 'Can’t reach the InfraMind server. Check that the app and MongoDB are running, then try again.';
@@ -15,11 +17,24 @@ async function responseError(response: Response) {
   const body = await response.json().catch(() => ({}));
   const unavailable = [502, 503, 504].includes(response.status);
   const message = typeof body?.error === 'string' ? body.error : unavailable ? offline : `Request failed (${response.status}).`;
-  return new ApiError(response.status, response.status >= 500 ? withRequestId(message, response) : message);
+  return new ApiError(response.status, response.status >= 500 ? withRequestId(message, response) : message, Number(response.headers.get('retry-after')) || undefined);
+}
+
+let bearer: (() => Promise<string | null>) | undefined;
+export function installBearer(getToken: NonNullable<typeof bearer>) {
+  bearer = getToken;
+  return () => { if (bearer === getToken) bearer = undefined; };
 }
 
 async function fetchApi(path: string, options?: RequestInit) {
   try {
+    if (bearer && path !== '/demo/chat') {
+      const token = await bearer();
+      if (!token) throw new ApiError(401, 'Please sign in again.');
+      const headers = new Headers(options?.headers);
+      headers.set('Authorization', 'Bearer ' + token);
+      options = { ...options, headers, credentials: 'omit' };
+    }
     return await fetch('/api' + path, options);
   } catch (error) {
     if (error instanceof TypeError && !options?.signal?.aborted) throw new ApiError(0, offline);
@@ -39,17 +54,19 @@ export const json = (body: object, method = 'POST'): RequestInit => ({
 });
 
 type ChatEvent =
+  | ({ type: 'tool'; provider: string } & PublicLookup)
   | { type: 'sources'; sources: Evidence[] }
-  | { type: 'citations'; citations: Citation[]; sources: Evidence[] }
+  | { type: 'citations'; tool?: ToolResult; citations: Citation[]; sources: Evidence[] }
   | { type: 'token'; text: string }
-  | { type: 'done'; conversationId: string; answer: string; state: Turn['state']; citations?: Citation[]; sources?: Evidence[] }
+  | { type: 'done'; execution?: Turn['execution']; tool?: ToolResult; conversationId: string; answer: string; state: Turn['state']; citations?: Citation[]; sources?: Evidence[] }
   | { type: 'error'; error: string };
 
 export async function streamChat(
-  input: { question: string; conversationId?: string; incidentId?: string },
-  signal: AbortSignal, onEvent: (event: ChatEvent) => void,
+  input: { question: string; mode?: LookupMode; style?: AnswerStyle; conversationId?: string; spaceId?: string; incidentId?: string },
+  signal: AbortSignal, onEvent: (event: ChatEvent) => void, demoIndex?: number,
 ) {
-  const response = await fetchApi('/chat', { ...json(input), signal });
+  const response = demoIndex === undefined ? await fetchApi('/chat', { ...json(input), signal })
+    : await fetchApi('/demo/chat', { ...json({ index: demoIndex }), signal, credentials: 'omit' });
   if (!response.ok) throw await responseError(response);
   if (!response.body) throw new Error('The response stream is unavailable.');
   const reader = response.body.getReader();

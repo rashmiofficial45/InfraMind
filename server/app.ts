@@ -1,3 +1,5 @@
+import { spaceRoutes } from './spaces.js';
+import { clerkAuth, visitorBoundary } from './clerk.js';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import express from 'express';
@@ -22,6 +24,20 @@ export function createApp(config: Config) {
   const retrieval = new Retrieval(ai, config.embed, config.topK);
   const dist = resolve('dist');
 
+  const clerk = config.clerk;
+  // Clerk Protect runs a worker and connects to its own hosts on multiple ports.
+  const provider = clerk ? ' ' + clerk.issuer + ' https://challenges.cloudflare.com' : '';
+  const protect = clerk ? ' https://*.protect.clerk.com' : '';
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self'${provider}${protect}`,
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data:${clerk ? ' https://img.clerk.com' : ''}`,
+    `connect-src 'self'${provider}${clerk ? ' https://*.protect.clerk.com:*' : ''}`,
+    `frame-src 'self'${provider}${protect}`,
+    `worker-src 'self'${clerk ? ' blob:' : ''}`,
+    "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'",
+  ].join('; ');
   app.disable('x-powered-by');
   app.use(identifyRequest);
   app.use((_req, res, next) => {
@@ -30,7 +46,7 @@ export function createApp(config: Config) {
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Content-Security-Policy': csp,
     });
     if (config.publicOrigin) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
@@ -61,12 +77,15 @@ export function createApp(config: Config) {
     const models = Boolean(health?.chatReady && health.embeddingReady);
     res.status(database && models ? 200 : 503).json({ ready: database && models, database, models });
   });
+  api.get('/sign-in', (_req, res) => { res.json({ publishableKey: clerk?.key }); });
+  api.use('/demo', workflowRoutes(ai, retrieval, config.embed, config.searchKey, true));
+  if (clerk) api.use(clerkAuth(clerk), visitorBoundary);
   api.use('/auth', authRoutes(Boolean(config.publicOrigin)));
   api.use(requireAccount);
   api.get('/health', async (_req, res) => {
     res.json({
       database: mongoose.connection.readyState === 1, ...await ai.health(), busy: ai.busy,
-      model: config.chat, embedding: config.embed,
+      model: config.chat, embedding: config.embed, searchProvider: config.searchKey ? 'Brave Search' : 'Wikipedia',
     });
   });
   api.get('/overview', async (req, res) => {
@@ -79,12 +98,14 @@ export function createApp(config: Config) {
     ]);
     res.json({ documents: counts[0]?.documents ?? 0, chunks: counts[0]?.chunks ?? 0, openIncidents });
   });
+  api.use('/spaces', spaceRoutes(ai));
+  api.use('/spaces/:spaceId/files', knowledgeRoutes(ai, config.embed, true));
   api.use('/documents', knowledgeRoutes(ai, config.embed));
   api.use('/incidents', incidentRoutes);
   api.use('/conversations', conversationRoutes);
   api.use('/observability', observabilityRoutes);
   api.use('/admin', adminRoutes);
-  api.use(workflowRoutes(ai, retrieval, config.embed));
+  api.use(workflowRoutes(ai, retrieval, config.embed, config.searchKey));
   api.use((_req, res) => { res.status(404).json({ error: 'Unknown API endpoint.', code: 'NOT_FOUND', requestId: currentRequestId() }); });
   app.use('/api', api);
 

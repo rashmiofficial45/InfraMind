@@ -1,3 +1,4 @@
+import { signInToTeam } from './team-login';
 import { expect, test } from '@playwright/test';
 import type { Locator } from '@playwright/test';
 import { requestedAnswerFormat } from '../server/answer-format';
@@ -115,7 +116,7 @@ test('grounded tables, task lists, numbered and bullet lists, and code retain th
   });
   const summary = { _id: '9'.repeat(24), title: 'PDF answer formats', updatedAt: '2026-12-08T00:00:00Z' };
   const saved: Conversation = { ...summary, turns: [] };
-  await page.route('**/api/conversations', route => route.fulfill({ json: [summary] }));
+  await page.route('**/api/conversations?scope=all', route => route.fulfill({ json: [summary] }));
   await page.route(`**/api/conversations/${summary._id}`, route => route.fulfill({ json: saved }));
   await page.route('**/api/chat', async route => {
     const { question } = route.request().postDataJSON() as { question: string };
@@ -137,9 +138,7 @@ test('grounded tables, task lists, numbered and bullet lists, and code retain th
   });
 
   await page.goto('/#copilot');
-  await page.getByLabel('Email address').fill('browser-test@example.test');
-  await page.getByLabel('Password').fill('synthetic-browser-test-password');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await signInToTeam(page);
 
   const answerFor = (question: string) =>
     page.locator('.turn').filter({ has: page.getByText(question, { exact: true }) }).locator('.message-answer');
@@ -167,7 +166,8 @@ test('grounded tables, task lists, numbered and bullet lists, and code retain th
   }
 
   await page.reload();
-  await page.getByRole('combobox', { name: 'Saved conversations' }).selectOption(summary._id);
+  await page.getByRole('button', { name: 'Open sidebar' }).click();
+  await page.getByRole('button', { name: summary.title, exact: true }).click();
   for (const example of examples) await expectFormat(answerFor(example.question), example);
   const tableExample = examples[0];
   await answerFor(tableExample.question).getByRole('button', { name: `Source 1: ${tableExample.title}, page 2` }).press('Enter');
@@ -186,7 +186,7 @@ test('stopping Copilot preserves the question and allows a clean retry', async (
   const finishStopped = new Promise<void>(resolve => { unblock = resolve; });
   const reply = 'The available evidence does not answer this question.';
   let calls = 0;
-  await page.route('**/api/conversations', route => route.fulfill({ json: [] }));
+  await page.route('**/api/conversations?scope=all', route => route.fulfill({ json: [] }));
   await page.route('**/api/chat', async route => {
     if (++calls === 1) {
       requested();
@@ -206,9 +206,7 @@ test('stopping Copilot preserves the question and allows a clean retry', async (
   });
   try {
     await page.goto('/#copilot');
-    await page.getByLabel('Email address').fill('browser-test@example.test');
-    await page.getByLabel('Password').fill('synthetic-browser-test-password');
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await signInToTeam(page);
     const input = page.getByRole('textbox', { name: 'Your question' });
     await input.fill(question);
     await page.getByRole('button', { name: 'Send question' }).click();

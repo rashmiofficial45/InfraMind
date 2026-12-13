@@ -1,0 +1,1 @@
+Orbit quota is 60 GB. Orbit replicas: 0. Orbit distance is 2.5 km. Orbit timeout is 4500 ms. Orbit budget is 83 credits. Orbit budget is 72 credits.

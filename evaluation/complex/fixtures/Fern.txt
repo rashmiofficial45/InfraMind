@@ -1,0 +1,1 @@
+The Fern database connection pool size is 18. The database connection pool size is 18. Fern snapshot verification is owned by Elm team.

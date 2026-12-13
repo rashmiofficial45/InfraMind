@@ -1,0 +1,1 @@
+Lumen quota is 120 GB. Lumen timeout lasts 2 minutes. Lumen replicas: 12. Lumen launch is 2024-02-28. The Lumen owner is Moss team. Lumen deploys on Thursdays at 08:00 UTC.

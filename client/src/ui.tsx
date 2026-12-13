@@ -1,14 +1,9 @@
 import { useLayoutEffect, useRef } from 'react';
-import { AlertCircle, Boxes, Check, ChevronRight, FileText, Inbox, Radio, X } from 'lucide-react';
+import { AlertCircle, Check, ChevronRight, FileText, Inbox, Radio, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Citation, Evidence, Health } from '../../shared/contracts';
 import { RichText } from './rich-text';
 import { Button } from './ui/button';
-
-export function Brand() {
-  return <div className="brand"><span className="brand-icon"><Boxes size={21} strokeWidth={1.9} /></span>
-    <span>InfraMind <span className="brand-ai">AI</span><small>IT OPERATIONS</small></span></div>;
-}
 
 export function Panel({ title, description, action, className = '', children }:
   { title: string; description?: string; action?: ReactNode; className?: string; children: ReactNode }) {

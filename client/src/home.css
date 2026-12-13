@@ -1,0 +1,59 @@
+.privacy a {text-decoration:underline;text-underline-offset:3px}
+.privacy h2 {font-weight:650;font-size:22px;letter-spacing:-.035em}
+.privacy {margin:60px auto; width:min(670px,90vw);font-size:16px;line-height:1.7}
+.privacy h2,.privacy h1 {margin:26px 0 10px}
+
+html:has(.team-sign-in[open]) { overflow: hidden; }
+.team-sign-in {
+  --surface: #fff;
+  --raised: #f7f7fb;
+  --text: #18182c;
+  --muted: #626278;
+  --line: #dfdfea;
+  --accent: #5345ce;
+  --accent-hover: #4739b4;
+  margin: auto;
+  width: min(414px, calc(100% - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  color: var(--text);
+  background: var(--surface);
+  font: 14px/1.5 'Geist Variable', system-ui, sans-serif;
+  letter-spacing: -.012em;
+  box-shadow: 0 28px 100px #05051f59, 0 4px 18px #05051f26;
+}
+[data-theme="dark"] .team-sign-in {
+  --surface: #191921;
+  --raised: #23232e;
+  --text: #f6f6fa;
+  --muted: #b4b4c5;
+  --line: #393944;
+  --accent: #bdb6ff;
+  --accent-hover: #d1ccff;
+}
+.team-sign-in::backdrop {
+  background: #08092075;
+  backdrop-filter: blur(7px);
+}
+.team-content { position: relative; padding: 34px clamp(20px, 6vw, 34px); }
+.team-content > img { margin: 0 auto 16px; }
+.team-content h2 { font-size: clamp(1.33rem, 6vw, 1.63rem); font-weight: 600; letter-spacing: -.05em; text-align: center; line-height: 1.2; }
+.team-content p { margin: 6px 0 23px; text-align: center; color: var(--muted); }
+.team-close { position: absolute; top: 10px; right: 10px; border-radius: 50%; }
+.team-content form { display: grid; gap: 6px; }
+.team-content label { font-size: 14px; font-weight: 510; }
+.team-content label + input { margin-bottom: 10px; }
+.team-content input:not([type="checkbox"]) { min-height: 46px; font-size: 16px; font-weight: 400; border-radius: 12px; padding-inline: 13px; }
+.team-content input:focus { border-color: var(--accent); outline: 3px solid color-mix(in srgb, var(--accent) 18%, transparent); outline-offset: 0; }
+.team-password { position: relative; }
+.team-password input:not([type="checkbox"]) { padding-right: 48px; }
+.team-password button { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); border-radius: 10px; }
+.team-content button[type="submit"] { margin-top: 16px; border-radius: 12px; min-height: 46px; font-size: 15px; font-weight: 570; }
+@media (max-height: 540px) {
+  .team-content { padding-block: 20px; }
+  .team-content > img { width: 32px; margin-bottom: 10px; }
+  .team-content p { margin-bottom: 12px; }
+}

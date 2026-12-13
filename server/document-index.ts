@@ -27,6 +27,9 @@ export function textSource(text: string): DocumentSource {
 
 export function fileSource(file: Express.Multer.File): DocumentSource {
   switch (extname(file.originalname).toLowerCase()) {
+    case '.json':
+    case '.csv':
+    case '.log':
     case '.txt':
     case '.md': return { kind: 'text', bytes: file.buffer };
     case '.pdf':
@@ -34,7 +37,7 @@ export function fileSource(file: Express.Multer.File): DocumentSource {
         throw new HttpError(400, 'The uploaded file does not have a valid PDF header.');
       }
       return { kind: 'pdf', bytes: file.buffer };
-    default: throw new HttpError(400, 'Upload a PDF, Markdown, or TXT file.');
+    default: throw new HttpError(400, 'Upload a PDF, Markdown, TXT, CSV, LOG or JSON file.');
   }
 }
 
