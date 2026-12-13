@@ -1,0 +1,78 @@
+import { hasLabel, safePassage } from './research.js';
+
+type Hit = { title: string; text: string };
+type Passage = { source: number; text: string };
+
+const normalize = (s: string) => s.toLowerCase().replace(/^(?:the|an?) /, '').trim();
+const mentions = (s: string, term: string) => hasLabel(s.toLowerCase(), term.toLowerCase());
+const uncertain = /\b(?:unless|except|not|never|disputed|formerly|however|may refer to|possibly|reportedly|allegedly|instead|controversial|contrary)\b/i;
+const complete = (s: string) => s.length >= 18 && s.length <= 560 && /[.!]$/.test(s) &&
+  !/(?:\.\.\.|…|\b\p{Lu}\.)$/u.test(s) && !uncertain.test(s);
+
+// Strict quote-only paths for short, linked facts in encyclopedia leads.
+// A missing relation, ambiguous source or incomplete list requires escalation.
+export function compoundEvidence(query: string, hits: Hit[]): Passage[] | undefined {
+  const q = query.trim().replace(/[.?!]+$/, '');
+  const list = /^(?:explain|describe) (.+?) (?:with|including) (.+)$/i.exec(q);
+  const role = /^what is (.+?) and (?:which (agencies|companies|organizations|institutions|groups)|who) (operate|manage|own|fund|maintain)s? it$/i.exec(q);
+  const people = /^who (?:is|was) (.+?) and how (?:is|was) (?:her|his|their) work (?:related|connected|linked) to (.+)$/i.exec(q);
+  const pair = /^how does (.+?) use ([a-z]+) and ([a-z]+) ([a-z]+)s to (?:link|connect|join) ([a-z]+)s$/i.exec(q);
+  if (!(list || role || people || pair) || uncertain.test(q)) return;
+  if (hits.some(h => !safePassage(h.title+' '+h.text))) return;
+  const rows = hits.map((h, source) => h.text.trim()
+    .split(/(?<=[.!?])(?<!\b(?:\p{Lu}|Dr|Mr|Ms|Mrs|Prof|St|Jr|Sr|e\.g|i\.e)\.)\s+(?=[\p{Lu}\d])/u)
+    .slice(0, 5).map(text => ({source, text})));
+  const exact = (title: string) => {
+    const matches = rows.filter((_,i) => normalize(hits[i].title) === normalize(title));
+    if (matches.length === 1) return matches[0];
+  };
+
+  if (pair) {
+    const domain = normalize(pair[1]).split(/\s+/);
+    const labels = [pair[2]+' '+pair[4], pair[3]+' '+pair[4]];
+    const leads = labels.map(label => exact(label)?.[0]).filter((l): l is Passage => !!l && complete(l.text));
+    const context = leads.find(l => domain.every(w => mentions(l.text,w) || mentions(l.text,w+'s')) &&
+      labels.some(label => mentions(l.text,label)));
+    const link = leads.find(l => labels.every(label => mentions(l.text,label)) &&
+      /\b(?:refers? to|references?|points? to|links? to)\b/i.test(l.text) &&
+      /\b(?:link|connect|join)(?:s|ing)?\b/i.test(l.text) && mentions(l.text, pair[5]+'s'));
+    if (context && link) return context === link ? [link] : [context,link];
+    return;
+  }
+
+  const subject = normalize((list ?? role ?? people)![1]);
+  const article = exact(subject);
+  const lead = article?.[0];
+  if (!lead || !complete(lead.text) || !mentions(lead.text,subject) || !/\b(?:is|was|are)\b/i.test(lead.text)) return;
+
+  if (role) {
+    const verb = role[3].replace(/e$/,'')+'ed by';
+    const detail = article.slice(0,2).find((l,i) => complete(l.text) &&
+      (!i || /^It (?:is|was)\b/.test(l.text) || mentions(l.text,subject)) &&
+      mentions(l.text,verb) && /\bby\b.+\p{Lu}/u.test(l.text) &&
+      (!role[2] || (mentions(l.text,role[2]) && /\band\b/.test(l.text.split(/\bby\b/i).at(-1)!))));
+    if (detail) return detail === lead ? [lead] : [lead,detail];
+  }
+
+  if (people && mentions(lead.text,people[2]) && /\b(?:worked (?:with|on|for)|work (?:with|on|for)|collaborated with)\b/i.test(lead.text)) {
+    const related = rows.flatMap(r=>r.slice(0,1)).find(l => l !== lead && complete(l.text) &&
+      hits[l.source].title.split(' ').length >= 2 && mentions(lead.text,hits[l.source].title) &&
+      mentions(l.text,hits[l.source].title) && mentions(l.text,people[2]));
+    return related ? [lead,related] : [lead];
+  }
+
+  if (list) {
+    const items = list[2].split(/,\s*(?:and )?| and /i);
+    const anchors = subject.split(' ').filter(w => w.length >= 4 && !/^(process|system|cycle|theory|model)$/.test(w));
+    if (items.length<2 || items.length>4 || !items.every(i=>/^[a-z-]{4,}$/i.test(i))) return;
+    const chosen = new Set([lead]);
+    for (const item of items) {
+      const support = rows.flat().find(l => complete(l.text) && mentions(l.text,item) &&
+        anchors.some(w=>mentions(l.text,w)) && !/^(?:it|this|they|these)\b/i.test(l.text) &&
+        /\b(?:produced|produces|product of|results? (?:from|in)|caused by|occurs? when|converts?|changes? into|formed by|transforms?)\b/i.test(l.text));
+      if (!support) return;
+      chosen.add(support);
+    }
+    return [...chosen];
+  }
+}

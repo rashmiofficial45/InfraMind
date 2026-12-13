@@ -20,11 +20,19 @@ export function titleScore(term: string, title: string, technical: boolean) {
   return 0;
 }
 
-export function rankedPassages(text: string, term: string, dimensions: string, cause = '') {
+export function rankedPassages(text: string, term: string, dimensions: string, cause = '',
+  scoreProperty?: (part:string, text:string)=>number) {
   const lines = text.split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9])/)
     .map(s=>s.trim()).filter(s=>s.length >= 16 && s.length <= 560 && /[.!?]$/.test(s) && safePassage(s));
-  const target = tokens(term).map(stem).join(' ');
-  const contains = (s: string) => /^[A-Z] /.test(term) ? hasLabel(s,term) : (' '+tokens(s).map(stem).join(' ')+' ').includes(' '+target+' ');
+  const normalize = (s:string) => stem(s).replace(/bre$/, 'ber').replace(/([a-z]{3,}ic)al$/, '$1').replace(/([a-z]{4,}t)(?:ion|ive)$/, '$1');
+  const target = tokens(term).map(normalize);
+  const contains = (s:string) => {
+    if (/^[A-Z] /.test(term)) return hasLabel(s,term);
+    if (/^[A-Z]{2,8}$/.test(term)) return hasLabel(s,term) || hasLabel(s,term+'s');
+    const words = tokens(s).map(normalize);
+    if (!dimensions) return (' '+words.join(' ')+' ').includes(' '+target.join(' ')+' ');
+    return target.every(t=>words.includes(t));
+  };
   const chosen = new Set<string>();
   const at = lines.findIndex(contains);
   if (at < 0) return [];
@@ -37,13 +45,13 @@ export function rankedPassages(text: string, term: string, dimensions: string, c
   chosen.add(lines[at]);
   for (const part of dimensions.split(/,|\band\b/i).filter(Boolean).slice(0,4)) {
     const keys = tokens(part).filter(w=>w.length>3 && !/^(when|they|their|what|which)$/.test(w));
-    if (/\bwhen\b/i.test(part)) {
-      const timed = lines.find(s=>/\b(?:before|after|during|at runtime|ahead of time|prior to)\b/i.test(s) &&
-        /\b(?:execut\w*|running|runtime|translation|processing)\b/i.test(s));
-      if (timed) chosen.add(timed);
-    }
-    const best = lines.map((s,i)=>({s,i,score:keys.filter(w=>tokens(s).some(t=>t.includes(w.slice(0,5)))).length}))
-      .filter(x=>x.score).sort((a,b)=>b.score-a.score || Number(contains(b.s))-Number(contains(a.s)) || a.i-b.i)[0];
+    const best = lines.flatMap((s,i)=>{
+      const score = scoreProperty ? scoreProperty(part,s) :
+        keys.filter(w=>tokens(s).some(t=>t.includes(w.slice(0,5)))).length;
+      if (!score) return [];
+      // Prefer an explicit subject over a pronoun or stray comparison.
+      return [{s,i,score:score+(contains(s) ? 3 : 0)}];
+    }).sort((a,b)=>b.score-a.score || a.i-b.i)[0];
     if (best) chosen.add(best.s);
   }
   return [...chosen].slice(0,5);
