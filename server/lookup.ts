@@ -1,5 +1,6 @@
 import { geographicPlan, featureLink, riverDestination, explanationCovered, articleLines, compressEvidence, conditionTerm, dependencyEvidence, explanationEvidence, explanationPlan, identityScore, type Passage } from './adaptive.js';
 import { compoundEvidence } from './compound.js';
+import { jointEvidence, jointPlan, subjectArticles } from './joint-research.js';
 import { publicExpansion, articleCache, mechanismLines, hasLabel, rankedPassages, safePassage, titleScore } from './research.js';
 import { propertyLines, definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered,
   comparisonClaimScore, comparisonTitleScore, conflictingReadings, directContrast } from './web-plan.js';
@@ -163,8 +164,9 @@ async function definitionLead(term:string,subject:string|undefined,signal:AbortS
   const pages=await directArticles(titles,signal,800);
   const eligible=pages.filter(p=>{
     const first=publicSentences(p.text)[0];
-    if (!first || !/\b(?:is|refers to|means|represents|symbolizes)\b/i.test(first) ||
-        /\b(?:except|unless|however|formerly|may refer)\b/i.test(p.text)) return false;
+    if (!first || !/[.!?]$/.test(first) || !/\b(?:is|refers to|means|represents|symbolizes|occurs when)\b/i.test(first) ||
+        /\b(?:formerly|may refer)\b/i.test(p.text) ||
+        /\b(?:except|unless|however)\b/i.test(p.text.slice(first.length))) return false;
     const title=p.title.toLowerCase();
     if (!subject) return title===term.toLowerCase() && hasLabel(first.toLowerCase(),title);
     const qualified = title!==subject && (titles.includes(title) ||
@@ -173,6 +175,25 @@ async function definitionLead(term:string,subject:string|undefined,signal:AbortS
   });
   return eligible.sort((a,b)=>Number(b.title.toLowerCase().startsWith(subject+' ('))-
     Number(a.title.toLowerCase().startsWith(subject+' (')))[0];
+}
+
+// A redirect to a disambiguation page can leave the ranked search as the
+// only useful result. Accept a scoped definition only if the source explicitly
+// supplies the same subject and qualifier in the sentence itself.
+function scopedDefinition(term:string, hits:Finding[]) {
+  const candidates = hits.filter(hit => topic(hit.title.split(' (')[0]) === topic(term));
+  if (candidates.length !== 1) return;
+  const hit = candidates[0];
+  const domain = /\(([^()]+)\)$/.exec(hit.title)?.[1];
+  if (!domain || !/^[\p{L} -]{3,40}$/u.test(domain)) return;
+  const lines = publicSentences(hit.text);
+  const first = lines[0];
+  const prefix = 'in '+normalize(domain)+' ';
+  if (!first || !/[.!?]$/.test(first) ||
+      !['','the ','a ','an '].some(article=>normalize(first).startsWith(prefix+article+normalize(term)+' ')) ||
+      !/\b(?:is|refers to|means)\b/i.test(first) ||
+      /\b(?:except|unless|however|formerly|may refer|not|never)\b/i.test(hit.text)) return;
+  return lines.slice(0,2).filter(text=>/[.!?]$/.test(text)).map(text=>({source:hits.indexOf(hit),text}));
 }
 
 // A single batched request checks conventional technical article titles.
@@ -404,6 +425,32 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
   try {
     if (call.kind === 'location') matches = (await location(call.query, signal)).slice(0, 3);
     else {
+      const joint = !key && mechanism && presentation && jointPlan(call.query);
+      if (joint && presentation) {
+        // Both titles in one request. Only expand when the introductions
+        // do not already explain the relationship.
+        const pair = await directArticles(joint.terms, signal).catch(() => []);
+        signal.throwIfAborted();
+        const ids = subjectArticles(joint, pair);
+        if (ids && pair[ids[0]].url !== pair[ids[1]].url) {
+          let evidence = jointEvidence(joint, pair, ids);
+          if (evidence && !evidence.complete) {
+            const expanded = await Promise.all(pair.map(async (item,i) =>
+              ids.includes(i) ? {...item, text: await articleFor(item) || item.text} : item));
+            evidence = jointEvidence(joint, expanded, ids) ?? evidence;
+          }
+          if (evidence) {
+            options.observe?.('Balanced research',started);
+            const result = verified(pair,evidence.selected,presentation);
+            if (!evidence.complete) {
+              tool.status = 'partial';
+              result.answer += '\n\nI found information on both subjects, but could not verify how they work together in this context.';
+            }
+            return result;
+          }
+        }
+        requests++;
+      }
       const ambiguous=/^why (?:is|are) (?:a |an )?([a-z-]+) (?:important|necessary|useful|significant) (?:to|for) (?:a |an |the )?(?:community|society|people|us)\??$/i.exec(call.query);
       if (ambiguous && !key && presentation) {
         const [scope]=await directArticles([ambiguous[1]],signal).catch(()=>[]);
@@ -593,6 +640,10 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         if (!hits.length) {
           if (explanation) requests++;
           hits = await search(plan.queries[0], signal, key, plan.subject ? enrich(plan.subject,true) : undefined);
+        }
+        if (term && !plan.subject && presentation) {
+          const scoped = scopedDefinition(term,hits);
+          if (scoped) return verified(hits,presentation.style==='direct' ? scoped.slice(0,1) : scoped,presentation);
         }
         if (mechanism && !key && !explanation) {
           const best = hits.find(h=>mechanismLines(h.text,call.query,h.title).length);

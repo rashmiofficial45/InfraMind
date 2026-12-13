@@ -157,3 +157,31 @@ test('an unqualified dictionary sense does not suppress technical fallback',asyn
   assert.match(out.answer,/networking device/);
   assert.doesNotMatch(out.answer,/valley/);
 });
+
+test('a definition retains an exception inside its first sentence',async t=>{
+  const query='What is a latch?';
+  const extract='A latch is a mechanical fastening unless the term is used in electronics.';
+  t.mock.method(globalThis,'fetch',async ()=>Response.json({query:{pages:[{pageid:150704,title:'Latch',extract}]}}));
+  const out=await runLookup({kind:'web',query},new AbortController().signal,ai,undefined,presentationFor(query));
+  assert.equal(out.requests,1);
+  assert.match(out.answer,/unless the term is used in electronics/);
+});
+
+test('a title qualifier needs matching evidence and a unique sense',async t=>{
+  const query='What is Thread?';
+  const pages=[{pageid:451089,index:1,title:'Thread (computing)',extract:'In computing, a thread is a unit of execution.'}];
+  const fixture=new Ollama(readConfig({OLLAMA_URL:'http://127.0.0.1:1'}));
+  let calls=0;
+  fixture.generate=async (_prompt,emit)=>{calls++;await emit('{"lines":[]}');return {};};
+  t.mock.method(globalThis,'fetch',async (url:URL)=>Response.json({batchcomplete:true,query:{pages:url.searchParams.has('titles')?[]:pages}}));
+  const ask=()=>runLookup({kind:'web',query},new AbortController().signal,fixture,undefined,presentationFor(query));
+  assert.match((await ask()).answer,/unit of execution/);
+  assert.equal(calls,0);
+  pages.push({pageid:451090,index:2,title:'Thread (textiles)',extract:'In textiles, thread is yarn used for sewing.'});
+  assert.equal((await ask()).tool.status,'empty');
+  assert.equal(calls,1);
+  pages.pop();
+  pages[0].extract='In textiles, thread is yarn used for sewing.';
+  assert.equal((await ask()).tool.status,'empty');
+  assert.equal(calls,2);
+});

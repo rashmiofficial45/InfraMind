@@ -89,13 +89,15 @@ const propertyVocabulary: [RegExp, RegExp][] = [
   [/^transparency$/i, /\b(?:transparen\w*|alpha channel|opacity)\b/i],
   [/^data retention$/i, /\b(?:non[- ]?)?volatile memory\b|\b(?:retain\w*|preserv\w*|los\w*|lost|eras\w*)\b.{0,140}\b(?:power|powered|electricity)\b/i],
   [/^heat transfer$/i, /\b(?:heat|thermal energy)\b.{0,90}\b(?:transf\w*|diffus\w*|mov\w*|flow\w*|transport\w*)\b|\b(?:transf\w*|diffus\w*|mov\w*|flow\w*|transport\w*)\b.{0,90}\b(?:heat|thermal energy)\b/i],
-  [/^(bandwidth|data rate|throughput)$/i, /\b(?:bandwidth|transmission rate|data rate|throughput|[kmgpt](?:bits?\/s|bps))\b/i],
-  [/^durability$/i, /\b(?:durab\w*|endurance|(?:shock|vibration|wear) resist\w*|resistan\w* to (?:physical |mechanical )?shock|susceptible to (?:shock|vibration|wear))\b/i],
+  [/^(bandwidth|data rate|throughput)$/i, /\b(?:bandwidths?|transmission rate|data rate|throughput|[kmgpt](?:bits?\/s|bps|b\/s)|(?:kilo|mega|giga|tera)bits? per second)\b/i],
+  [/^durability$/i, /\b(?:durab\w*|endurance|service life|lifespan|wear resistance|wears? out)\b/i],
   [/^latency$/i, /\b(?:latency|access time|seek time|response time|delay)\b/i],
 ];
-const temporal = /\b(?:ahead of time|in advance|just.in.time|at (?:run ?time|execution)|without first|(?:before|after|prior to|during|as) (?:the |an? )?(?:(?:it|program|code|instruction|task) )?(?:is |has been )?(?:execut\w*|run(?:ning|s| time)?|evaluation|processing))\b/i;
+const temporal = /\b(?:ahead[ -]of[ -]time|in advance|just[ -]in[ -]time|at (?:build|compile|load|run)[ -]?time|at execution|without first|(?:before|after|prior to|during|as|while) (?:the |an? |each )?(?:(?:it|program|code|instruction|task|application) )?(?:is |has been )?(?:execut\w*|run(?:ning|s|[ -]?time)?|evaluation|processing|compilation|startup|deployment))\b/i;
 const historical = /\b(?:formerly|historically|earliest|first invented|in (?:1[89]|20)\d\d)\b/i;
 const comparison = /\b(?:more|less|high(?:er)?|low(?:er)?|faster|slower|increase\w*|reduc\w*|unlike|greater|longer|shorter|compared|than|whereas|without|supports?)\b|\d/i;
+const clauses = (line:string) => line.split(/\s*(?:;|,\s*(?:but|while|whereas)\b|\bwhereas\b)\s*/i);
+const measuredRate = /\b\d+(?:\.\d+)?\s*(?:[kmgpt](?:bits?\/s|bps|b\/s)|(?:kilo|mega|giga|tera)bits? per second)\b/i;
 
 export function comparisonClaimScore(part:string, text:string) {
   part = part.trim();
@@ -110,10 +112,13 @@ export function comparisonClaimScore(part:string, text:string) {
     const stem = key.slice(0,5);
     return t.startsWith(stem) || t.startsWith('un'+stem) || t.startsWith('re'+stem);
   })).length;
-  if (vocabulary ? !vocabulary[1].test(text) : !matches) return 0;
+  const rate = /^(bandwidth|data rate|throughput)$/i.test(part) && measuredRate.test(text);
+  if (!rate && (vocabulary ? !vocabulary[1].test(text) : !matches)) return 0;
   if (time && !tokens.some(t=>t.startsWith(keys[0].slice(0,5))) &&
       !(/^translat/.test(keys[0]) && /\b(?:compil(?:es?|ing|ed|ation)|convert\w*)\b/i.test(text))) return 0;
-  const score = 2 + matches + Number(comparison.test(text)) + Number(time || !!vocabulary);
+  // Prefer a measured rate over a generic description, preserving units
+  // and conditions in the original sentence rather than normalizing values.
+  const score = 2 + matches + Number(comparison.test(text)) + Number(time || !!vocabulary) + (rate ? 3 : 0);
   return historical.test(text) ? Math.max(1,score-3) : score;
 }
 
@@ -135,6 +140,12 @@ export function conflictingReadings(part:string, statements:string[]) {
   return false;
 }
 
+// Keep the subject, action and timing in one clause. A neighbouring
+// subject's execution stage or measurement cannot fill a missing property.
+function subjectClaim(part:string, text:string, subject:string) {
+  return clauses(text).some(clause=>namesSubject(subject,clause) && comparisonClaimScore(part,clause)>0);
+}
+
 export function dimensionsCovered(dimensions: string, text: string, subject?:string) {
   const statements = text.split(/(?<=[.!?])\s+/);
   return properties(dimensions).every(part=>!conflictingReadings(part,statements) && statements.some(line=>{
@@ -144,7 +155,7 @@ export function dimensionsCovered(dimensions: string, text: string, subject?:str
     // A capability introduced in an extension is not proof for a base format.
     if (/\bextends (?:the )?(?:base|original|standard)\b/i.test(line)) return false;
     if (propertyVocabulary.some(([name])=>name.test(part)) || /\bwhen\b/i.test(part)) {
-      return namesSubject(subject,line);
+      return subjectClaim(part,line,subject);
     }
     return true;
   }));
@@ -157,12 +168,19 @@ export function directContrast(terms:string[], dimensions:string, lines:{source:
       termsOf(terms[0]).join(' ')===termsOf(terms[1]).join(' ')) return;
   if (properties(dimensions).some(part=>terms.some(term=>
     conflictingReadings(part,lines.filter(l=>namesSubject(term,l.text)).map(l=>l.text))))) return;
-  const contrasts = lines.filter(({text})=>
-    /\b(?:unlike|whereas|in contrast to|compared (?:to|with)|than|contrary to)\b/i.test(text) &&
-    /\b(?:higher|lower|faster|slower|increased|reduced|more|less|greater|longer|shorter|fewer|better|worse)\b|\d/i.test(text) &&
-    !historical.test(text) && safePassage(text) && !/\b(?:might|reportedly|allegedly|possibly|rumou?red)\b/i.test(text) &&
-    terms.every(term=>namesSubject(term,text)) &&
-    dimensionsCovered(dimensions,text));
+  const contrasts = lines.filter(({text})=>{
+    if (historical.test(text) || !safePassage(text) || /\b(?:might|reportedly|allegedly|possibly|rumou?red)\b/i.test(text) ||
+        !terms.every(term=>namesSubject(term,text))) return false;
+    // Parallel clauses can compare two stages without a numeric value
+    // or a comparative adjective. Each must prove every requested part.
+    const parts = clauses(text);
+    if (parts.length===2 && !parts.some(part=>terms.every(term=>namesSubject(term,part)))) {
+      return terms.every(term=>parts.some(part=>namesSubject(term,part) && dimensionsCovered(dimensions,part,term)));
+    }
+    return /\b(?:unlike|whereas|in contrast to|compared (?:to|with)|than|contrary to)\b/i.test(text) &&
+      /\b(?:higher|lower|faster|slower|increased|reduced|more|less|greater|longer|shorter|fewer|better|worse)\b|\d/i.test(text) &&
+      dimensionsCovered(dimensions,text);
+  });
   if (contrasts.length===1) return contrasts[0];
 }
 
@@ -210,8 +228,9 @@ export function propertyLines(dimensions: string, lines: {text:string; source:nu
         if (line.source!==source || (/^(?:it|they|these|this|such|however)\b/i.test(line.text) && !/\b[A-Z]{2,8}\b/.test(line.text))) return [];
         const strength = comparisonClaimScore(part,line.text);
         if (!strength || historical.test(line.text)) return [];
-        const named = terms && namesSubject(terms[i],line.text);
+        const named = terms && subjectClaim(part,line.text,terms[i]);
         if (single && (!named || strength<3)) return [];
+        if (terms && !named && (propertyVocabulary.some(([name])=>name.test(part)) || /\bwhen\b/i.test(part))) return [];
         if (!named && terms?.some((other,k)=>i!==k && namesSubject(other,line.text))) return [];
         return [{id:j+1, score:strength + (named ? 3 : 0)}];
       }).sort((a,b)=>b.score-a.score);
