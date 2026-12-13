@@ -4,6 +4,13 @@ import { capabilityConflict, contextualClaim, measurementConflict, relevantContr
 // fixed label, never copied from a document, a previous question or an answer.
 export function webPlan(query: string, technical = false) {
   const clean = query.replace(/[?.!]+$/, '').replace(/\s+(?:in|as) (?:a |an )?(?:markdown )?(?:table|outline|list|bullet points?)$/i, '');
+  // Separate both subject names from a trailing property or condition.
+  // Retain subsequent questions as requirements, never as part of a title.
+  const qualified=/^compare (?:an? |the )?([\w -]{2,48}?) (?:and|with|versus) (?:an? |the )?([\w -]{2,48}?) (?:by (?:their |its )?|(?=when |that (?:uses?|works?|relies?) ))(.+)$/i.exec(clean);
+  if (qualified && !qualified.slice(1,3).some(term=>/\b(?:and|or|for|versus|with|across)\b/i.test(term))) {
+    const terms=qualified.slice(1,3);
+    return {terms,queries:terms,dimensions:qualified[3]};
+  }
   const multipart = /^compare (.+?)(?: (?:for|across) (.+))?$/i.exec(clean);
   if (multipart?.[1].includes(',')) {
     const terms = multipart[1].split(/,\s*(?:and )?| and /i).map(t => t.trim());

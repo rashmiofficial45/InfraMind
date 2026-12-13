@@ -11,7 +11,7 @@ for (const [dimension, scales] of Object.entries({
 })) {
   for (const [unit, scale] of Object.entries(scales)) units.set(unit, [dimension, scale]);
 }
-function unitInfo(name: string) {
+export function unitInfo(name: string) {
   const key = name.toLowerCase();
   const singular = key === 'ms' ? key : key.replace(/s$/, '');
   return units.get(singular) ?? [singular, 1] as const;

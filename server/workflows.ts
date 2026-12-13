@@ -19,6 +19,7 @@ import { recordOperation } from './observability.js';
 import type { GenerationMetrics, Ollama } from './ollama.js';
 import { abstention, componentPrompt, durationComparison, linePrompt, needsClarification,
   planComponentEvidence, planEvidence, readGroupedSelection, readComponentSelection, readLineSelection, readSelection } from './grounding.js';
+import { derivedAnswer, missingMeasure } from './derived.js';
 import { numericAnswer } from './quantities.js';
 import { demoQuestions } from '../shared/demo.js';
 import { executionPlan, planDocumentQuestion } from './chat-plan.js';
@@ -255,6 +256,10 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
       if (tasks.mixed && !tasks.external) throw new HttpError(400, 'Choose a short, non-sensitive public clause.');
       if (input.incidentId && input.mode !== 'private') throw new HttpError(400, 'Incident questions stay private.');
       if (direct && !lookup) throw new HttpError(400, 'Use a short public query without private information.');
+      // Network I/O may overlap retrieval, but a second model job must not
+      // spend its queue budget waiting behind this request's document job.
+      let release: ((ready: boolean) => void) | undefined;
+      const documentReady = tasks.external ? new Promise<boolean>(resolve => { release = resolve; }) : undefined;
       const prepare = async () => {
         queueMs = performance.now() - start;
         if (!direct) observe('Admission and queue', start);
@@ -349,7 +354,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           begin();
           await send('tool', { ...call, provider: provider(call.kind, searchKey) });
         }
-        const pending = call && runLookup(call, signal, ai, searchKey, presentation, { technical: true, cache: placeCache, observe, progress }).then(
+        const pending = call && runLookup(call, signal, ai, searchKey, presentation, { technical: true, cache: placeCache, observe, progress, documentReady }).then(
           value => { observe('Public lookup', publicStarted); return { value }; },
           (error: unknown) => { observe('Public lookup failed', publicStarted); return { error }; },
         );
@@ -373,7 +378,8 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           const evidenceStarted = performance.now();
           const plan = planEvidence(sources, queryPlan.resolved.split('\n')[0], question);
           const computed = tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
-            : durationComparison(queryPlan.resolved, sources, presentation);
+            : (!incidentContext && !demo ? derivedAnswer(queryPlan.resolved, sources, presentation) : undefined)
+              ?? durationComparison(queryPlan.resolved, sources, presentation);
           const scoped = parts.length ? planComponentEvidence(sources, parts) : undefined;
           const packet = !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
             !scoped?.groups.every(group => group.ids.length) && plan.support;
@@ -455,6 +461,14 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
               citations = checked.citations;
             }
           }
+          if (state === 'answered' && !computed && !incidentContext) {
+            const gap = missingMeasure(question, answer);
+            if (gap) {
+              state = 'partial';
+              answer += '\n\n' + gap;
+              coveredParts = Math.max(0, requestedParts - 1);
+            }
+          }
         } catch (error) {
           signal.throwIfAborted();
           if (!pending || !(error instanceof HttpError) || error.status < 500) throw error;
@@ -512,7 +526,8 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
       // Keep mutable conversations and space writes inside normal admission.
       const clarification = input.mode === 'private' && !input.incidentId && !input.conversationId &&
         !input.spaceId && (!demo || !req.body.history?.length) && needsClarification(input.question);
-      const online = direct || clarification ? await prepare() : await ai.exclusive(prepare, signal);
+      const online = await (direct || clarification ? prepare() : ai.exclusive(prepare, signal))
+        .then(value => { release?.(true); return value; }, error => { release?.(false); throw error; });
       await online?.();
     } catch (error) {
       const errorCode = signal.aborted ? 'CLIENT_CANCELLED' : error instanceof HttpError && error.code

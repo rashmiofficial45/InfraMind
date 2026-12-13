@@ -362,7 +362,13 @@ async function comparePlaces(call: PublicLookup, tool: ToolResult, signal: Abort
 
 const readArticle = articleCache();
 
-export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Ollama, key?: string, presentation?: Presentation, options: { progress?: () => Promise<void>; technical?: boolean; cache?: ReturnType<typeof guestPlaces>; observe?: (stage: string, start: number) => void } = {}) {
+export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Ollama, key?: string, presentation?: Presentation, options: {
+  progress?: () => Promise<void>;
+  technical?: boolean;
+  cache?: ReturnType<typeof guestPlaces>;
+  observe?: (stage: string, start: number) => void;
+  documentReady?: Promise<boolean>;
+} = {}) {
   const started = performance.now();
   const tool: ToolResult = { ...call, provider: provider(call.kind, key), status: 'empty', links: [] };
   if (call.kind === 'location' && call.places) return comparePlaces(call, tool, signal, presentation, options.cache);
@@ -868,6 +874,13 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         });
         raw = JSON.stringify({ lines: ids });
       } else {
+        if (options.documentReady) {
+          const waiting = performance.now();
+          const ready = await options.documentReady;
+          signal.throwIfAborted();
+          if (!ready) throw new HttpError(503, 'Document operation failed.');
+          options.observe?.('Document dependency wait', waiting);
+        }
         const queued = performance.now();
         modelUsed = ai.chatModel;
         metrics = await ai.exclusive(async () => {

@@ -268,3 +268,37 @@ test('time comparison explains a leading exact capital match and declines unreso
   capital = false;
   assert.equal((await runLookup(call, signal, fixture())).tool.status, 'empty');
 });
+
+test('mixed provider starts immediately but does not queue inference behind its own document job', async t => {
+  let fetches = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetches++;
+    return Response.json({batchcomplete:true, query:{pages:[
+      {pageid:7,index:1,title:'Kubernetes',extract:'Kubernetes is an open-source system for managing containers.'}
+    ]}});
+  });
+  for (const scenario of ['ready', 'failed', 'cancelled']) {
+    const ctrl = new AbortController();
+    const ai = fixture();
+    const queue = t.mock.method(ai, 'exclusive');
+    let release!: (ok:boolean) => void;
+    const documentReady = new Promise<boolean>(resolve => { release = resolve; });
+    const stages:string[] = [];
+    const result = runLookup(web, ctrl.signal, ai, undefined, undefined,
+      {documentReady, observe: stage => stages.push(stage)});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(fetches > 0);
+    assert.ok(stages.includes('Evidence compression'));
+    assert.equal(queue.mock.callCount(), 0);
+    if (scenario === 'cancelled') ctrl.abort();
+    release(scenario !== 'failed');
+    if (scenario === 'ready') {
+      assert.match((await result).answer, /containers/);
+      assert.equal(queue.mock.callCount(), 1);
+      assert.ok(stages.indexOf('Document dependency wait') < stages.indexOf('Web model queue'));
+    } else {
+      await assert.rejects(result, scenario === 'failed' ? {status:503} : {name:'AbortError'});
+      assert.equal(queue.mock.callCount(), 0);
+    }
+  }
+});

@@ -185,3 +185,13 @@ test('a title qualifier needs matching evidence and a unique sense',async t=>{
   assert.equal((await ask()).tool.status,'empty');
   assert.equal(calls,2);
 });
+
+test('retain a contiguous intermediate step before an effect without bridging unrelated sections',()=>{
+  const ask=explanationPlan('Why does a turbine accelerate the rotor?')!;
+  const step='The moving blades transfer energy into the central spindle.';
+  const result='The spindle therefore causes the turbine to accelerate the rotor.';
+  const chain=explanationEvidence(ask,'Turbine','== Operation ==\n'+step+' '+result);
+  assert.deepEqual(chain?.selected,[step,result]);
+  const other=explanationEvidence(ask,'Turbine','== History ==\n'+step+'\n== Operation ==\n'+result);
+  assert.deepEqual(other?.selected,[result]);
+});

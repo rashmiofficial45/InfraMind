@@ -56,7 +56,7 @@ def check_number(value):
 
 def workloads(rows, categories):
     """Match by suite and ID because different suites reuse D1, D2, …"""
-    seen = {s: set() for s in (*MATCHED, EXPOSED, FRESH)}
+    seen = {s: set() for s in (*MATCHED, EXPOSED, FRESH, 'transfer')}
     for row in rows:
         suite, name = row['suite'], row['id']
         if suite not in seen or name in seen[suite] or not re.fullmatch(r'[A-Z]{0,3}\d{1,3}(-\d{1,2})?', name):
@@ -78,10 +78,14 @@ def workloads(rows, categories):
             raise ValueError(f'{suite} does not match the complete fixture ID set')
     if seen[FRESH] and FRESH not in categories and len(seen[FRESH]) != 27:
         raise ValueError('Incomplete fresh replay. Supply matching frozen --categories if its size changed.')
+    if seen['transfer'] and seen['transfer'] != {f'H{i:02}' for i in range(1,13)}:
+        raise ValueError('Incomplete transfer suite')
     yield 'Matched', [r for r in rows if r['suite'] in MATCHED]
     yield 'Exposed', [r for r in rows if r['suite'] == EXPOSED]
     if seen[FRESH]:
-        yield 'Fresh', [r for r in rows if r['suite'] == FRESH]
+        yield 'G (exposed)' if seen['transfer'] else 'Fresh', [r for r in rows if r['suite'] == FRESH]
+    if seen['transfer']:
+        yield 'Transfer', [r for r in rows if r['suite'] == 'transfer']
 
 
 def fmt(x):
@@ -162,7 +166,7 @@ def detail(r, categories):
         case_id(r), kind, r['path'], driver(r), fmt(r['total']),
         pair(r.get('event'), r.get('verified'), r.get('first')),
         pair(r.get('retries'), r.get('retryMs')),
-        pair(elapsed('Admission and queue'), elapsed('Web model queue')),
+        pair(elapsed('Admission and queue'), elapsed('Web model queue'), elapsed('Document dependency wait')),
         pair(elapsed('Intent, decomposition and routing'), elapsed('Context and query planning'),
              elapsed('Public query planning')),
         pair(r.get('tools'), elapsed('Provider request and filtering'), elapsed('Article retrieval')),
@@ -226,8 +230,9 @@ rejected requests and client waits. First text requires a recorded answer token.
 means a classified request without a chat call. Embeddings and network access can still occur.
 Model metrics are per Ollama call. The first internal token is invisible to the user.
 
-Matched combines five historical suites. Exposed covers the additional 2.4 challenges. Fresh,
-when present, is kept separate. Timing cannot establish correctness or comparable cache state.
+Matched combines five historical suites. Exposed covers the additional 2.4 challenges.
+Fresh labels the G cohort in the two pre-review candidates. Later G reruns are exposed.
+Transfer is the separate H cohort. Timing cannot establish correctness or comparable cache state.
 Both text and evidence visible means the later of the first token and the first nonempty
 citation or tool-link event. This is a client delivery proxy. It does not establish claim support.
 
@@ -237,7 +242,7 @@ citation or tool-link event. This is a client delivery proxy. It does not establ
   delays and model phases over inclusive stages. **Before event** means the first stream event
   arrived late. This can include work before streaming, network delays or rate-limit retries.
   Historical records do not isolate retry delay. **Other** has no identified majority timer.
-- Queues give admission / public model. Plans give routing / context / public query.
+- Queues give admission / public model / document dependency. Plans give routing / context / public query.
   Tools gives provider call count. Provider includes filtering and can contain page retrieval.
   Document retrieval can include embedding. Select is private evidence selection before generation.
 - Checks give citation rendering / calculation with citation checks / public validation.

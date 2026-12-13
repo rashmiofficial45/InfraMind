@@ -71,3 +71,16 @@ test('a single named threshold excludes unrelated text but preserves competing s
   assert.equal(plan(question,[target,conflicting]).lines.length,2);
   assert.equal(plan('What is the threshold for both Transit handover and Archive access?',[target,distractor]).lines.length,2);
 });
+
+test('restrict a single relation prompt only for a unique record without competing field evidence',()=>{
+  const q='Which cases does the Nettle contract exclude?';
+  const main={...doc('The contract excludes commercial cases.'),title:'Nettle.md'};
+  const note={...doc('This exception does not apply to seniors.',2),title:'Nettle.md'};
+  const unrelated={...doc('Moving house requires a written notice.',3,'other'),title:'Policy.md'};
+  const evidence=[main,note,unrelated];
+  assert.deepEqual(plan(q,evidence).lines.map(row=>row.source),[1,2]);
+  for(const text of ['The Nettle coverage was replaced.','The contract excludes several temporary cases.']) {
+    assert.ok(plan(q,[main,note,{...unrelated,text}]).lines.some(row=>row.source===3));
+  }
+  assert.equal(plan(q.replace('exclude','exclude and why'),evidence).lines.length,3);
+});

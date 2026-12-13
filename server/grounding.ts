@@ -320,20 +320,32 @@ export function planEvidence(sources: Evidence[], original: string, contextualiz
     /\b(?:threshold|limit|timeout|validation|prerequisite|exception)\b/i.test(original) &&
     !/\b(?:prior|previous|earlier|other|both|difference|between|across|instead|more|less|all)\b/i.test(original) &&
     !/\?.*\?/.test(original) && sources.every(s=>s.kind==='document');
-  if ((singleProcedure || singleRule) &&
+  // For a standalone relation, scope the prompt only when a unique
+  // document names the subject and contains the requested predicate.
+  const singleRelation=original===contextualized && /^(?:which|what)\b[^?;\n]*\b(?:does|did|do)\b[^?;\n]*\??$/i.test(original) &&
+    !/\b(?:other|across|between|both|compare|earlier|previous|all|each|except|unless|why|instead)\b/i.test(original) &&
+    sources.every(s=>s.kind==='document');
+  if ((singleProcedure || singleRule || singleRelation) &&
       !/\b(?:and|or|both|across|compare|with|versus|other)\b/i.test(original)) {
     const words = ' ' + scopeTerms(original).join(' ') + ' ';
     const matches = sources.filter(source => {
       const terms = scopeTerms(plainTitle(source.title));
-      return source.kind === 'document' && !!source.recordId && terms.length >= 2 && words.includes(' ' + terms.join(' ') + ' ');
+      const name = plainTitle(source.title);
+      const distinct = terms.length >= 2 || (singleRelation && terms.length === 1 && /^[A-Z][a-z]{4,}$/.test(name) &&
+        original.split(/\s+/).includes(name) && !/^(?:guide|manual|policy|overview|notes|procedure|runbook|checklist|report)$/i.test(name));
+      return source.kind === 'document' && !!source.recordId && distinct && words.includes(' ' + terms.join(' ') + ' ');
     });
     // Only remove distractors if no other retrieved record mentions the
     // same named subject. Conflicting evidence must reach verification.
-    const unambiguous = !singleRule || matches.length && !sources.some(s=>
+    const unambiguous = (!singleRule && !singleRelation) || matches.length && !sources.some(s=>
       s.recordId!==matches[0].recordId && scopeTerms(plainTitle(matches[0].title)).every(
         t=>scopeTerms(s.title+' '+s.text).includes(t)));
     if (unambiguous && new Set(matches.map(m => m.recordId)).size === 1) {
-      scoped = sources.filter(s => s.recordId === matches[0].recordId);
+      const named = sources.filter(s => s.recordId === matches[0].recordId);
+      const fields = scopeTerms(original).filter(t=>!scopeTerms(plainTitle(named[0].title)).includes(t));
+      const bearing = (s:Evidence) => fields.filter(f=>scopeTerms(s.text).includes(f)).length;
+      if (!singleRelation || (named.some(s=>bearing(s)>=2) &&
+          !sources.some(s=>s.recordId!==named[0].recordId && bearing(s)>=2))) scoped = named;
     }
   }
   // Scan every retrieved passage for dependencies before applying the model

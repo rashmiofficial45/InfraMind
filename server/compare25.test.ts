@@ -128,3 +128,14 @@ test('one targeted recovery can establish the comparison from a shared source',a
   assert(result.answer.includes('on long links'));
   assert(!result.answer.includes('Birch'));
 });
+
+test('trailing conditions and dimensions are requirements, never another entity',()=>{
+  const query='Compare a train and a ferry by their capacity and operating cost.';
+  const plan=webPlan(query);
+  assert.deepEqual(plan.queries,['train','ferry']);
+  assert.equal(plan.dimensions,'capacity and operating cost');
+  const follow=webPlan('Compare clay and wax when heated. What changes?');
+  assert.deepEqual(follow.terms,['clay','wax']);
+  assert.equal(follow.dimensions,'when heated. What changes');
+  assert.deepEqual(webPlan('Compare a station and a park in terms of area').terms,['station','park']);
+});

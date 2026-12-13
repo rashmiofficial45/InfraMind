@@ -15,13 +15,13 @@ import sys
 
 
 SUITES = dict(original=60, refinement=14, research=166, unseen=45, guest=45, adaptive=44,
-              generalization=27)
+              generalization=27, transfer=12)
 GENERATIONS = {'promptTokens', 'tokens', 'tokensPerSecond', 'modelLoadMs', 'promptEvalMs',
                'generationMs', 'firstTokenMs'}
 STAGES = {
     'Admission and queue', 'Article retrieval', 'Calculation and citation verification',
     'Citation verification and rendering', 'Context and query planning', 'Document processing failed',
-    'Document retrieval', 'Evidence compression', 'Evidence selection', 'Intent, decomposition and routing',
+    'Document retrieval', 'Document dependency wait', 'Evidence compression', 'Evidence selection', 'Intent, decomposition and routing',
     'Model evidence selection', 'Passage ranking and deduplication', 'Provider request and filtering',
     'Public evidence extraction', 'Public lookup', 'Public lookup failed', 'Public query planning',
     'Public selection validation', 'Web evidence selection', 'Web model queue',
@@ -180,11 +180,12 @@ if __name__ == '__main__':
     parser.add_argument('directory', type=Path)
     parser.add_argument('--baseline', action='store_true', help='Read the five 2.3 suites only')
     parser.add_argument('--fresh', action='store_true', help='Export only the separate frozen 2.5 holdout')
+    parser.add_argument('--transfer', action='store_true', help='Export only the independent follow-on cases')
     args = parser.parse_args()
-    if args.fresh and args.baseline:
-        parser.error('Choose either --fresh or --baseline')
-    suites = ['generalization'] if args.fresh else [
-        s for s in SUITES if s!='generalization' and (s!='adaptive' or not args.baseline)]
+    if sum([args.baseline,args.fresh,args.transfer])>1:
+        parser.error('Choose one suite group')
+    suites = ['transfer'] if args.transfer else ['generalization'] if args.fresh else [
+        s for s in SUITES if s not in ('generalization','transfer') and (s!='adaptive' or not args.baseline)]
     rows = load(args.directory, suites)
     summarize(rows)
     resources(args.directory/'samples')

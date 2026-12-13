@@ -19,7 +19,7 @@ export function explanationPlan(q:string) {
   if (compound) q='Why does '+compound[1]+' not happen '+compound[3];
   const match=/^(?:explain )?(how|why) (?:do|does|did|is|are|can) (?:the |an? )?([\p{L}\d -]+)[?.!]*$/iu.exec(q);
   if (!match || /\b(?:and|or|versus|compare|i|we|you)\b/i.test(match[2])) return;
-  const split=/^(.+?) (?:not )?(work|warm|cool|heat|occur|happen|erupt|form|function|have|turn|make|generate|provide|produce|convert|affect|cause|hold|keep|change|travel|flow|move|create|point|store|float|sink|carry|prevent|reduce|increase|decrease|transfer|send|send out|speed|distribute|protect|improve|drive|help|support|use|lower|rise|fall|fail|run|stop|require|lead|result|allow|enable|release|differ|become|grow|stay|remain|operate|maintain|break|transmit|need|spread|develop|build|remove|avoid)(?: (.+))?$/i.exec(match[2]);
+  const split=/^(.+?) (?:not )?(work|warm|cool|heat|cook|compress|expand|conduct|dissolve|reflect|refract|absorb|rotate|pass|accelerate|slow|lift|push|pull|occur|happen|erupt|form|function|have|turn|make|generate|provide|produce|convert|affect|cause|hold|keep|change|travel|flow|move|create|point|store|float|sink|carry|prevent|reduce|increase|decrease|transfer|send|send out|speed|distribute|protect|improve|drive|help|support|use|lower|rise|fall|fail|run|stop|require|lead|result|allow|enable|release|differ|become|grow|stay|remain|operate|maintain|break|transmit|need|spread|develop|build|remove|avoid)(?: (.+))?$/i.exec(match[2]);
   if (!split || split[1].length>62) return;
   const subject=split[1].replace(/([^s])s$/i,'$1').trim();
   const object=split[2].toLowerCase()==='have' ? split[3]?.replace(/([^s])s$/i,'$1') : undefined;
@@ -182,6 +182,14 @@ export function explanationEvidence(plan:Plan,title:string,article:string) {
   const chosen=lines[best.i];
   if (/^(?:this|these|it(?! is .+ that )|they|therefore|such|however|then|consequently|if|when|the latter)\b/i.test(chosen.text)) add(best.i-1);
   if (best.i>0 && !chosen.section && best.i<5 && (score(chosen.text,subject)<subject.length || !best.effect && plan.effect.length)) ids.add(0);
+  // Preserve a preceding process step when the next sentence consumes
+  // its output. Require a shared intermediate beyond the topic itself.
+  const prev=lines[best.i-1];
+  if (prev && prev.section===chosen.section && best.causal && process.test(prev.text) &&
+      !historical.test(prev.text) && !/\b(?:example|hypothetical|may|possibly)\b/i.test(prev.text)) {
+    const intermediate=words(prev.text).filter(w=>w.length>=5 && !subject.includes(w) && has(chosen.text,w));
+    if (intermediate.length && article.replace(/\s+/g,' ').includes(prev.text+' '+chosen.text)) add(best.i-1);
+  }
   if (/^components?$/i.test(chosen.section) && best.i>0 && process.test(lines[best.i-1].text)) add(best.i-1);
   add(best.i);
   for (let j=best.i+1;j<=best.i+2;j++) {
