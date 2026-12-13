@@ -62,3 +62,43 @@ curl --fail http://127.0.0.1:3001/api/readyz
 ```
 
 Back up the active override, the protected environment file, and the previous app image ID before applying an update. Preserve the Compose project name, volume identifiers, and both installed model tags. For the Oracle inference update, run `~/infra-mind-app/deploy/optimization/rollback.sh` on Oracle. It restores the previous 4B app image and profile, recreates only InfraMind's Ollama and app services, and checks readiness. The rollback uses the current MongoDB data and installed models.
+
+## Optional public sign-in
+
+Set `PUBLIC_ORIGIN` to the public HTTPS origin and `CLERK_PUBLISHABLE_KEY` to the production publishable key in the deployment environment. Use a dedicated Clerk instance scoped to the application hostname. Keep the OAuth client secrets in Clerk. Neither a Clerk secret key nor provider secrets belong in this repository. The app reads the publishable key at runtime. Recreate only the web service after changing it.
+
+- Configure each provider with the exact authorization callback shown by that Clerk instance. Verify Clerk DNS, TLS and the provider audience. Set the homepage to the origin and the privacy URL to `/privacy`.
+- The public homepage previews bundled runbooks. The modal redirects to `/dashboard`. The client requests short-lived Clerk tokens for API calls. The server verifies signature against that instance's public JWKS, issuer, expiration, session and authorized origin. Allow outbound HTTPS to the Clerk frontend hostname.
+- Social sign-ins receive a separate sample workspace. A hash of the issuer and subject identifies the conversation owner. There is no email-based linking to local users. Only bundled runbooks are embedded for this workspace. Chat uses the same queue and model as the private application. Guest chat history persists until deleted. JWT revocation takes effect at expiry.
+- Existing private accounts still use `/team` and the original HttpOnly cookie. Without a Clerk key the homepage opens that team's password dialog.
+
+### Local sign-in
+
+In Clerk, select **InfraMind → Development** and copy only the publishable key into `CLERK_PUBLISHABLE_KEY` in the ignored root `.env`. It must start with `pk_test_`. Leave `PUBLIC_ORIGIN` empty. Restart the development API after editing the file and reload the [local homepage](http://127.0.0.1:5173/).
+
+Both **Sign in** and **Open Copilot** should show the providers enabled for Development. Clerk labels this modal **Development mode**. If you see “Use your team workspace account” on the homepage, check whether `GET /api/sign-in` returns a `publishableKey` field. An empty object means the running API has no Clerk configuration. The dedicated [team login](http://127.0.0.1:5173/team) always uses the private password flow. Development and production accounts have separate histories.
+- Verify the redirect, saved chat and logout on a disposable account. Confirm a guest cannot access private documents, incidents, administration or another user's saved chats. Run `npm test` for the isolated token checks. A provider outage should leave the team recovery page available.
+- To roll back, restore the previous Compose files, environment and application image together and recreate the web service only. Leave database and model volumes in place.
+
+## InfraMind 2.0 release preparation
+
+Build the application image from the reviewed workspace and validate it in an isolated instance with a disposable database. Run the [60-case replay](EVALUATION_REPORT.md) with the approved Qwen fixture setup, then verify sign-in, chat history, space isolation, source visibility and all 14 styles in the browser. Confirm the active Compose project, mounts, model tags and previous application image on Oracle before approving release.
+
+The new turn metadata is optional. Existing records remain readable. No index rebuild or MongoDB migration is required for the changes in this checkpoint. Back up the existing database and capture the current app image ID and Compose override before rollout. Once approved, replace only the InfraMind application service. Check both health endpoints and run a synthetic signed-in question. For rollback, restore the captured app image and previous Compose configuration, recreate only InfraMind's app service, and confirm readiness. Preserve the MongoDB volume and model volume.
+
+### Release gate for guest access and calculation changes
+
+- [ ] Confirm SSH access with the existing pinned host key. If port 22 times out, the account owner should check the instance state and the authorized source IP in the existing network policy. Use an already allowed connection or explicitly approve a temporary rule limited to the operator's current public IPv4 /32. Never disable host verification or open SSH globally.
+- [ ] Collect CPU load, available memory, swap, disk and /data mounts, per-container usage, model tags, loaded runners, OOM counters and proxy settings read-only. Keep existing inference limits. Check whether the proxy shares the guest rate budget and whether SSE reaches the browser without buffering.
+- [ ] Record the current application image digest, revision, Compose overrides and protected environment. Verify an encrypted pre-release dump using the isolated restore procedure above. Rehearse rollback against the isolated copy. No migration is required for optional traces or the stateless demo.
+- [ ] With approval for the workload, run both suites against the candidate on an isolated Oracle instance or isolated app and disposable MongoDB with approved model access. Use the same model, context, Top K and serial request schedule. Record cold and warm starts separately without evicting shared models.
+- [ ] Obtain release approval before changing the live app. Replace only the app service. Check /api/healthz and /api/readyz, sign-in, saved traces, private-space denial, demo limits, both external tools and citations. Run both evaluations with disposable records and grade against the frozen rubric.
+- [ ] Stop rollout on failed health, access leakage, memory exhaustion or functional regression. Restore the previous app image and override, recreate only that service, verify readiness and sample saved chats. Preserve existing volumes and backups. Remove any explicitly approved temporary network exception.
+
+### Oracle staging release rehearsal · 13 December 2026
+
+A restricted on-host gzip archive passed integrity checks. A network-disabled, disposable MongoDB restored all 407 records across 10 collections without errors. The temporary copy was removed. This verifies an isolated logical restore, without proving full host recovery or an encrypted off-host copy.
+
+The new execution field is optional. The previous app image rejected appending to a chat with a partial public-tool result. A separate fallback image built from the previous application accepts the additional tool status and passed the offline append validation. Use that compatible image for rollback if the new release has handled traffic. Do not overwrite the database with an old snapshot to reverse an app deployment.
+
+Before switching, verify the protected Compose override, environment and image digest against the release record. Change only the app image in the override. Run Compose with the original project, environment and file order using `up -d --no-deps --no-build app`. Check readiness, authentication and an existing chat. On regression, select the compatibility image, repeat the app-only command and checks, and retain all volumes. On 13 December the app-only cutover to `7ae08e3` passed readiness and HTTPS. The active image is `inframind-app:verified-cujjcx` (SHA-256 `e92987cea5ce96220915dc97e969bfd66f854bfef2d280c231105d65a78bb585`). Retain `inframind-app:formats-rollback-cujjcx` for compatibility. The fallback has not been switched into production.

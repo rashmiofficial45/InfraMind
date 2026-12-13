@@ -1,10 +1,18 @@
 # InfraMind AI
 
-InfraMind AI is a private IT support workspace for investigating synthetic infrastructure incidents. It combines a React and TypeScript client, an Express and Mongoose API, and local Qwen inference through Ollama.
+InfraMind helps engineers investigate incidents by searching runbooks, comparing values and citing the source passage behind an answer. React and TypeScript connect to an Express API, MongoDB and self-hosted Qwen through Ollama.
+
+**2.0 is live on Oracle.** The [original production review](docs/complex-query-qa.md) found 38 satisfactory responses in 60 turns (63.3%). The updated system splits compound requests, retrieves evidence per requirement and calculates from verified excerpts. It can combine private evidence with an explicitly designated public lookup. Execution details show which steps ran and how long they took.
+
+[Try the guest demo](https://inframind.rashmiranjanparija.in/#explore) · [Five-minute walkthrough](docs/DEMO_GUIDE.md) · [Follow a question through adaptive retrieval](docs/AI_PIPELINE.md) · [Review the evaluation and open release gates](docs/EVALUATION_REPORT.md)
+
+The [production replay](docs/EVALUATION_REPORT.md) scored **50/60 satisfactory** on the original suite and **41/45** on the additional suite. All 24 numerical cases matched expectations. Eight of nine guest scenarios passed five times each. The mixed lookup confused two meanings of deployment. Web comparisons remain unreliable. See the [performance report](docs/PERFORMANCE_REPORT.md) for timings and limitations.
 
 The [v0.1.0 Oracle baseline](docs/releases/v0.1.0/README.md) records the private deployment, its recovery procedures, and the complete synthetic evaluation results.
 
-## Run on a Mac
+## Optional standalone development environment
+
+For Oracle-only inference, keep these model installation steps on the approved inference host. The controlled tests below require no model installation.
 
 Install Node.js 22+, MongoDB and Ollama. Start MongoDB on loopback. Start Ollama from the Mac app or with `ollama serve` in a separate terminal.
 
@@ -67,3 +75,7 @@ The integration test creates and removes a uniquely named disposable database on
 `npm run eval` compares keyword, semantic and hybrid ranking against 106 synthetic cases. It requires the configured local embedding model and writes JSON to `/tmp/inframind-evaluation.json` by default. To measure model output, pass exact case IDs via `EVAL_GENERATION_IDS`. Use the [benchmark guide](docs/RELIABILITY.md) for reproducible comparisons, scoring limitations and the distinction between provider token timing and the first answer shown to a user. See the [architecture and data model](docs/ARCHITECTURE.md) for the API, indexes and workspace design.
 
 The separate production lab indexes the sources from a frozen 113-case corpus in a disposable database and scores retrieval and generation independently. See the [independent corpus and execution commands](evaluation/independent/README.md).
+
+## InfraMind 2.0 development
+
+See [the architecture audit](docs/ARCHITECTURE_AUDIT.md), [AI pipeline](docs/AI_PIPELINE.md), [evaluation](docs/EVALUATION_REPORT.md) and [interview guide](docs/INTERVIEW_GUIDE.md). The production baseline and local upgrade have separate verification results.
