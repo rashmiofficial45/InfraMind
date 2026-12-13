@@ -185,6 +185,11 @@ function availableExcerpts(sources: Evidence[], limit = 48) {
 }
 
 function missingRequiredEvidence(candidates: { text: string }[], question: string) {
+  // Topic similarity alone cannot establish that a passage contains a
+  // requested contact address. Require an address before selecting text.
+  if (/\be-?mails?(?: address(?:es)?)?\b/i.test(question) &&
+      /\b(?:names?|contacts?|customers?|reviewers?|users?|employees?|members?|recipients?)\b/i.test(question) &&
+      !candidates.some(entry => /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(entry.text))) return true;
   const fields = Array.from(question.toLowerCase().matchAll(/\b(?:serial number|firmware version|upstream port|passphrase|[a-z-]+ phrase)\b/g),
     match => match[0]);
   if (fields.some(field => !candidates.some(entry => normalize(entry.text).toLowerCase().includes(field)))) return true;
@@ -244,7 +249,8 @@ export function planComponentEvidence(sources: Evidence[], parts: string[]) {
   const candidates = availableExcerpts(sources, Infinity);
   const context = new Map(sources.map(source => [source.id, new Set(scopeTerms(source.text))]));
   const matches = parts.map(part => {
-    const terms = scopeTerms(part.replace(/\bdeployment schedule\b/gi, 'deployment').replace(/\bwait time\b/gi, 'wait'));
+    const terms = scopeTerms(part.replace(/\b(?:should|can|do) (?:I|we)\b/gi, '')
+      .replace(/\bis expected[?.!]*$/i, '').replace(/\bdeployment schedule\b/gi, 'deployment').replace(/\bwait time\b/gi, 'wait'));
     const relevant = candidates.flatMap(candidate => {
       const title = scopeTerms(candidate.title);
       const text = scopeTerms(candidate.text);
@@ -264,6 +270,13 @@ export function planComponentEvidence(sources: Evidence[], parts: string[]) {
     return preferred.sort((a, b) => b.overlap - a.overlap || a.candidate.text.length - b.candidate.text.length)
       .slice(0, 3).map(match => match.candidate);
   });
+  // A subjectless expectation must refer to the preceding evidence, not
+  // to an unrelated status line retrieved from a different document.
+  for (let i = 1; i < parts.length; i++) {
+    if (!/^what (?:status|state|result|outcome) is expected[?.!]*$/i.test(parts[i])) continue;
+    const prior = new Set(matches[i - 1].map(entry => entry.source));
+    matches[i] = matches[i].filter(entry => prior.size === 1 && prior.has(entry.source));
+  }
   const matched = [...new Set(matches.flat())];
   const lines = numberExcerpts(matched);
   const lineIds = new Map(matched.map((entry, index) => [entry, lines[index].line]));

@@ -109,3 +109,30 @@ test('retention comparisons use the table header when the filename has no field 
   assert.equal(answer?.citations.length, 1);
   assert.equal(durationComparison(question.replace('Cedar', 'Willow'), [source], presentationFor(question)), undefined);
 });
+
+test('a later compound question cannot replace the comparison or silently switch its field', () => {
+  const pair = 'Compare the Atlas retry limit with the Vega retry limit.';
+  const history = [pair, 'Who owns Atlas and who owns Vega?', 'What is the retry limit?', 'What is the Vega retry limit?'];
+  const query = 'What about the other one?';
+  assert.equal(planDocumentQuestion(query, history, 'auto').resolved, 'What is the Atlas retry limit?');
+  assert.ok(planDocumentQuestion(query, [pair, 'What is the Vega backup time?'], 'auto').needsClarification);
+});
+
+test('implicit expected status stays with the procedure, even with another status in scope', () => {
+  const sources = [evidence(1, 'Ridge guide', 'Open the Ridge console. Wait for 67 seconds. Check the status is green.'),
+    evidence(2, 'Lantern guide', 'The status is pending.')];
+  const plan = planDocumentQuestion('How long should I wait in the Ridge console and what status is expected?', [], 'direct');
+  const result = planComponentEvidence(sources, plan.requirements);
+  assert.deepEqual(result.groups.map(g => g.ids), [[1],[2]]);
+  assert.ok(result.lines.every(line => line.source === 1));
+  assert.ok(planDocumentQuestion('How long does it take?', ['Who owns Ridge and when does it deploy?'], 'direct').needsClarification);
+});
+
+test('contact lookup cannot return a retention policy as an email address', async () => {
+  const { planEvidence } = await import('./grounding.js');
+  const question = 'List the reviewer names and email addresses for the Ridge policy.';
+  const sources = [evidence(1, 'Ridge', 'The Ridge policy requires approval by three reviewers.')];
+  assert.equal(planEvidence(sources, question, question).lines.length, 0);
+  sources[0].text = 'The Ridge policy contact is Riley at riley@example.test.';
+  assert.equal(planEvidence(sources, question, question).lines.length, 1);
+});

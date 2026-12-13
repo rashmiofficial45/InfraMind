@@ -11,7 +11,8 @@ export function planDocumentQuestion(original: string, history: string[], style:
   if (other && previous) {
     // Resolve only an explicit pair in a recent user question. Never source
     // new context from previous model output or evidence snapshots.
-    const pair = history.slice(-4, -1).reverse().map(questionComponents).find(parts => parts.length === 2);
+    const pair = history.slice(-4, -1).reverse()
+      .filter(question => /^compare\s/i.test(question.trim())).map(questionComponents).find(parts => parts.length === 2);
     if (pair) {
       const shared = pair[0].toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter(term =>
         pair[1].toLowerCase().match(/[\p{L}\p{N}]+/gu)?.includes(term)) ?? [];
@@ -19,9 +20,15 @@ export function planDocumentQuestion(original: string, history: string[], style:
         .filter(term => !shared.includes(term)));
       const tokens: string[] = previous.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
       const [left, right] = distinguishes.map(terms => terms.length > 0 && terms.every(term => tokens.includes(term)));
-      if (left !== right) resolved = 'What is ' + pair[left ? 1 : 0] + '?';
+      // A pair of entities alone does not establish which attribute was selected.
+      const fields = shared.filter(term => !['the', 'of', 'a', 'an'].includes(term));
+      if (left !== right && fields.every(term => tokens.includes(term))) resolved = 'What is ' + pair[left ? 1 : 0] + '?';
     }
   }
+  // A schedule or owner does not establish a duration. Ask for the
+  // activity when this reference follows multiple independent facts.
+  const vagueDuration = /^how long does (?:it|that) take[?.!]*$/i.test(original)
+    && previous && questionComponents(previous).length > 1;
   const clean = resolved.replace(/\s+(?:as|in|using) (?:an? )?(?:markdown table|table|checklist|outline|bullet points?)[?.!]*$/i, '');
   const parts = questionComponents(clean.split('\n')[0]);
   const owner = /^who owns (.+?)[?.!]*$/i.exec(parts[0] ?? '')?.[1];
@@ -34,7 +41,7 @@ export function planDocumentQuestion(original: string, history: string[], style:
     original, resolved, style, tool: 'documents' as const,
     complexity: parts.length > 1 || /\bby how many\b/i.test(original) ? 'reasoning' as const : 'fast' as const,
     requirements: parts,
-    needsClarification: other && resolved === original,
+    needsClarification: Boolean(vagueDuration) || (other && resolved === original),
   };
 }
 
