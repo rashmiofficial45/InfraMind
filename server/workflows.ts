@@ -472,7 +472,11 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
         }
         await finish(answer, state, cited, citations);
       };
-      const online = direct ? await prepare() : await ai.exclusive(prepare, signal);
+      // An unscoped clarification cannot retrieve, embed or select evidence.
+      // Keep mutable conversations and space writes inside normal admission.
+      const clarification = input.mode === 'private' && !input.incidentId && !input.conversationId &&
+        !input.spaceId && (!demo || !req.body.history?.length) && needsClarification(input.question);
+      const online = direct || clarification ? await prepare() : await ai.exclusive(prepare, signal);
       await online?.();
     } catch (error) {
       const errorCode = signal.aborted ? 'CLIENT_CANCELLED' : error instanceof HttpError && error.code

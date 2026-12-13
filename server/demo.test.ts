@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import mongoose from 'mongoose';
+import { Ollama } from './ollama.js';
 import { createApp } from './app.js';
 import { readConfig } from './config.js';
 import { Conversation } from './models.js';
@@ -87,7 +88,11 @@ test('guest demo streams preset requests only and never persists turns', { skip:
       assert.ok(publicOnly.tool.links.length && !publicOnly.citations.length);
       embeddingOffline = false;
       await Promise.all([run(8), run(3)]);
-      await run(8);
+      const busy = t.mock.method(Ollama.prototype, 'exclusive', () => { throw Error('No available model slot'); });
+      try {
+        assert.equal((await run(8)).state, 'abstained');
+        assert.equal(busy.mock.callCount(), 0);
+      } finally { busy.mock.restore(); }
       await run(8);
       assert.equal((await post({ index: 8 })).status, 429);
       assert.equal(await Conversation.countDocuments(), 0);
