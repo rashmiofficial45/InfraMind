@@ -1,5 +1,13 @@
 # InfraMind interview guide
 
+## 2.1 candidate · explain the evidence
+
+**Why did the median drop while P95 barely moved?** Only 25 of 60 original requests used chat selection. Exact supported fields often skip generation. The middle request is now cheap, but long prompts still dominate the slowest requests. Measure each path separately before promising faster inference.
+
+**How did you prevent an unrelated definition?** The mixed route scopes a simple public definition to software without exporting the private document. Title and lead checks trade recall for precision. The deployment preset passed five times, but branch and container lost their public halves on fresh probes.
+
+**Would you ship it?** I would hold it. The [staging evidence](EVALUATION_REPORT.md) shows 56/60 overall and 6/10 web. One incomplete tide comparison was still labelled answered. I would test coverage on fresh comparisons and measure cold and warm requests separately before release.
+
 ## 30-second introduction
 
 InfraMind is a self-hosted assistant for infrastructure runbooks. I started with a question-and-answer workflow and tested 60 real interactions against documents and public tools. The evaluation exposed gaps in combining facts and comparing values. I added scoped planning, deterministic calculations and an execution inspector so users can inspect the evidence and the time each step took.

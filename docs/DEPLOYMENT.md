@@ -1,5 +1,15 @@
 # Private Oracle VPS deployment runbook
 
+## 2.1 candidate · hold for approval
+
+Staging tested `c715f9b` with an isolated app and disposable MongoDB. No production database migration or configuration change is required by that diff. The existing pre-2.0 compressed backup passed gzip integrity checking. That does not verify a current restore. Named volumes and the three unless-stopped policies were checked. The earlier isolated restore is historical evidence only.
+
+**Before an approved release**, verify the running app image against the 2.0 digest below, retain that image, capture the protected Compose override and take a fresh backup. Restore into an isolated database and compare counts and synthetic chat access. Stop on a mismatch. Keep MongoDB, Ollama, network and volumes unchanged.
+
+**Rollback drill requires separate authorization.** Record readiness, app image and restart counts. Switch only the app back to the pinned 2.0 image using the app-only command below. Verify HTTPS, authenticated access, a pre-existing synthetic conversation, a new cited answer and guest reset. Compare database counts and error logs. Stop on unexpected writes or failed health checks and preserve evidence. Never restore the old database over live data for a code rollback.
+
+**Reboot drill requires a separate maintenance window and approval.** Confirm console recovery and backup first. Record mounts, volume identities, health and restart policies. After an authorized reboot check mounts before writes, SSH, Docker, all three services, model inventory, HTTPS readiness, synthetic history and first cold then warm inference. Record recovery time and OOM counters. Stop if storage is missing. No reboot or live rollback was performed in this evaluation.
+
 The target is one VPS with two CPU cores, 12 GB RAM and 100 GB storage. The Compose stack supplies Node, MongoDB and Ollama and has no paid-service dependency. Deploy one replica of the application. The inference gate and document recovery process assume a single writer. Signed-in throttles key by account in each process. Sign-in is throttled by the connecting peer. Behind a reverse proxy, sign-in requests share its bucket.
 
 Public deployment requires approval. This runbook describes an isolated preview and the separately approved HTTPS configuration.

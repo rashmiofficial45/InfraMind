@@ -1,5 +1,13 @@
 # InfraMind architecture
 
+## 2.1 candidate · staging only
+
+The running 2.0 design is shown below. In [workflows](../server/workflows.ts), the candidate checks [explicit fields](../server/field-coverage.ts) before asking Qwen to select evidence. A unique supported owner can go directly to citation validation. Conflicts or ambiguous scope fall back to selection. Multi-part requests can reserve lines by requirement. Named procedures retain pages from the same document. The renderer still validates selected lines.
+
+[Web planning](../server/web-plan.ts) splits comparisons, carries shared qualifiers and adds a fixed software label for simple mixed definition requests. Only the opted-in public clause goes to search. No private passage or past turn is copied into the query. This heuristic cannot resolve arbitrary conversational context. [Lookup](../server/lookup.ts) checks titles and leads, prefers selected technical domains for keyed single searches and preserves independent partial results. Wikipedia coverage remains a constraint.
+
+Guest place comparisons cache successful public metadata by place name for five minutes in process, clearing at 16 entries. Local times are recomputed. Private retrieval, embeddings, web answers and final responses have no new cache. Sharing those would require access scope, document revisions, model and query context, plus invalidation after edits. The existing bounded FIFO and guest limits remain. Two active guest requests can still contend with signed-in users. Serial timings cannot establish fairness.
+
 ```mermaid
 flowchart LR
     Browser["React workspace"] -->|HTTP and SSE| API["Express modular monolith"]

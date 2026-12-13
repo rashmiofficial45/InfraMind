@@ -1,5 +1,57 @@
 # Evaluation report
 
+## 2.1 candidate · Oracle staging · 13 December 2026
+
+[Case grades and timings](benchmarks/oracle-2.1-staging.csv) · [Latency and resource use](PERFORMANCE_REPORT.md) · [Recovery](DEPLOYMENT.md)
+
+**Hold release.** Candidate `c715f9b` fixed all four original document failures and two web failures. One more satisfactory response would reach 57/60. Two more web successes would reach 80%. The public site still uses `7ae08e3`.
+
+| Workload | Production 2.0 | Staging 2.1 |
+|---|---:|---:|
+| Documents | 34/38 | 38/38 |
+| Location | 12/12 | 12/12 |
+| Web | 4/10 | 6/10 |
+| Original | 50/60 | 56/60 (93.3%) |
+| Additional | 41/45 | 44/45 (97.8%) |
+| Numerical subset | 24/24 | 24/24 |
+| In-bounds citation markers | 135/135 | 137/137 |
+| Nine guest presets × five | 40/45 | 45/45 |
+| Fresh probes | — | 4/6 |
+
+Serial API replays used disposable viewers, synthetic uploads, isolated app and MongoDB, real Oracle Ollama and public providers. No customer records or model-generated grading. A full answer or appropriate decline earns one point. Partial answers earn zero. The CSV separates rubric grades from application state. Original totals were 48 full, eight safe and four partial. Additional totals were 34 full, ten safe and one partial. As in 2.0, D29 gets credit for naming a known value and stating the gap. U29 remains partial for missing firmware. U37 is the expected HTTP 400 before external transmission. Numerical checks include 18 results and six expected non-results. U31 and U32 included unnecessary related details. Valid offsets do not prove relevance. The two established suites are regressions now.
+
+### Ten original failures
+
+The comparison uses saved answers, trace stages, fixtures and code. All ten completed with a model stage. There was no final timeout. Old traces did not retain every discarded candidate, so the table identifies observable failure boundaries without assuming exactly where each passage disappeared.
+
+| Case | Evidence from 2.0 | 2.1 change and observed outcome |
+|---|---|---|
+| D6 | Single requirement missed schedule | Named field groups cover schedule and other requested values. Full. |
+| D26 | Reviewer absent despite approval requirement | Reserve evidence for approval alongside procedure. Full. |
+| D35 | Ownership appeared instead of recovery | Group by source and requested operation. Summary gives healthy cache check, west recovery condition and both retention tiers. Full for summary scope, omits 28-second procedural detail. |
+| D36 | Comparison dominated by one region | Check both subjects against requested fields. Full. |
+| T13 | No usable TCP/UDP comparison | Match expanded names against abbreviation in lead. Delivery and ordering improved, overhead missing. Partial. |
+| T14 | DNS qualification uneven across subjects, broad A match | Share qualifier and reject loose matches. CNAME supported, A record missing. Partial. |
+| T18 | Generic database explanation missed keys | Focus relational query on requested concept. Both key types covered. Full. |
+| T19 | Short comparison dropped encryption | Keep supporting lead sentences with definitions. Full. |
+| T21 | Generic tide explanation | Spring/neap distinction still absent. Partial despite answered state. |
+| T22 | Generic translation result missed timing | Split subjects. Interpreter explained, compiler missing. Partial. |
+
+The mixed guest preset previously surfaced a military meaning. Technical scoping and title/lead checks removed it in all five runs. Each of the nine presets produced identical text across five rounds. Ten of 45 requests recorded a chat model stage. Other paths can call embeddings or public providers, and none reuse final answers.
+
+### Fresh probes
+
+| ID | Synthetic test | Result |
+|---|---|---|
+| X1 | Vega owner + public definition of thread | Full |
+| X2 | Lumen owner + container | Owner only, public evidence insufficient |
+| X3 | FTP versus SFTP | Full |
+| X4 | Vega owner + branch | Owner only, public evidence insufficient |
+| X5 | HTML versus CSS | Full |
+| X6 | Lumen owner + Bergen, Norway | Full |
+
+**Controlled checks.** 316 tests passed with zero skips, including provider failures, cancellation and evidence scope. Type checking and build passed with a bundle size warning. Controlled 60 + 45 replay used synthetic inference and passed range checks. Ardia checked guest abstention, trace expansion and overflow at 312 and 1152 CSS pixels on the first candidate. That run stopped after 15 guest requests when a named procedure included unrelated TLS steps. The corrected candidate restored the longer instructions and confined named procedures to their document across pages. Its frontend was unchanged. All final staging scores above use the corrected candidate. Fresh Google sign-in, forced live outages and sustained concurrent traffic remain unverified.
+
 The [original evaluation](complex-query-qa.md) recorded 32 complete answers and six appropriate declines across 60 questions, or 63.3% satisfactory using its original rubric. The frozen [case list](../evaluation/complex/cases.json) preserves question order, style, source mode, grade, note and known timing. The exact synthetic source files are included, including the two-page PDF.
 
 ## Oracle production · 13 December 2026

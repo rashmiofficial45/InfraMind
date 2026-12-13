@@ -1,5 +1,7 @@
 # InfraMind demonstration
 
+> **2.1 candidate** scored 45/45 on isolated Oracle staging. The public 2.0 demo scored 40/45. Its mixed deployment lookup can lead with the wrong meaning. Show the public source and explain that limitation. See the [case results](EVALUATION_REPORT.md).
+
 Open the [live guest demo](https://inframind.rashmiranjanparija.in/#explore). Pick one of nine questions and click **Run question**. Begin with the resolver, open its numbered reference, then expand **Execution details**. Try the difference in maintenance windows and finish with the ambiguous question. **Reset** clears the displayed turn. The **Runbooks** link opens a separate static preview.
 
 The guest endpoint accepts one integer preset index. It uses synthetic excerpts including two page-labelled Cobalt passages, without parsing a PDF at request time. The follow-up uses two fixed earlier questions. It does not read or save a visitor’s history. The location, web and mixed examples use external providers. Model and provider availability affect results.

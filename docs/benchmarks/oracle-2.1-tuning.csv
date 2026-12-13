@@ -1,0 +1,13 @@
+context,threads,output_cap,thinking,run,http_status,exact_selection,total_ms,load_ms,prompt_tokens,prompt_ms,generated_tokens,generation_ms,stop
+4096,2,256,False,unloaded,200,True,77216.65,49104.98,293,24857.96,12,2941.47,stop
+4096,2,256,False,warm,200,True,4127.46,1.7,293,439.92,12,3675.01,stop
+2048,2,256,False,unloaded,200,True,35059.33,7396.19,293,24687.77,12,2965.92,stop
+2048,2,256,False,warm,200,True,4102.56,2.35,293,575.97,12,3513.63,stop
+2048,1,256,False,unloaded,200,True,48355.39,7149.52,293,37214.18,12,3982.86,stop
+2048,1,256,False,warm,200,True,4650.86,1.6,293,669.58,12,3970.07,stop
+4096,1,256,False,unloaded,200,True,48252.86,7645.5,293,36578.76,12,4020.94,stop
+4096,1,256,False,warm,200,True,4670.02,1.39,293,648.83,12,4012.67,stop
+4096,2,64,False,unloaded,200,True,35167.83,6693.52,293,24747.59,12,3718.24,stop
+4096,2,64,False,warm,200,True,3394.02,15.96,293,449.75,12,2916.88,stop
+4096,2,64,True,unloaded,200,False,49050.58,6423.66,291,24691.59,64,17925.95,length
+4096,2,64,True,warm,200,False,18540.56,1.64,291,501.32,64,18028.12,length
