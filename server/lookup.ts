@@ -131,11 +131,11 @@ async function search(query: string, signal: AbortSignal, key?: string, enrich?:
 }
 
 // Query exact article names together. Never follow arbitrary links from an extract.
-async function directArticles(titles:string[],signal:AbortSignal):Promise<Finding[]> {
-  if (!titles.length || titles.some(t=>!/^[-\p{L}\d ]{1,72}$/u.test(t))) return [];
+async function directArticles(titles:string[],signal:AbortSignal,chars=1200):Promise<Finding[]> {
+  if (!titles.length || titles.some(t=>!/^[-\p{L}\d ()]{1,72}$/u.test(t))) return [];
   const data = await get('https://en.wikipedia.org/w/api.php',{
     action:'query',titles:titles.join('|'),prop:'extracts',exintro:'1',explaintext:'1',
-    exlimit:String(titles.length),exchars:'1200',format:'json',formatversion:'2',redirects:'1',
+    exlimit:String(titles.length),exchars:String(chars),format:'json',formatversion:'2',redirects:'1',
   },signal);
   const pages=z.object({query:z.object({pages:z.array(z.object({
     pageid:z.number().int().positive().optional(),title:z.string(),extract:z.string().optional(),
@@ -145,6 +145,34 @@ async function directArticles(titles:string[],signal:AbortSignal):Promise<Findin
     if (!p.pageid || !text || !safePassage(p.title+' '+text) || /may (?:also )?refer to:/i.test(text)) return [];
     return [{title:p.title,url:'https://en.wikipedia.org/?curid='+p.pageid,text}];
   });
+}
+
+// For a named concept, avoid ranking a full-text search when a single
+// titles request already gives an exact, unambiguous, self-contained lead.
+// The technical qualifier is fixed by the mixed route. No private terms flow in.
+function definitionTerm(query:string) {
+  const term=/^(?:what is|define) (?:an? |the )?([a-z][a-z-]*(?: [a-z][a-z-]*){0,3})[?.!]*$/i.exec(query)?.[1];
+  if (!term || term.length>45 || /\b(and|or|latest|current|today|when|why|how|new|recent|now)\b/i.test(term)) return;
+  return term;
+}
+
+async function definitionLead(term:string,subject:string|undefined,signal:AbortSignal) {
+  const titles=subject ? [subject+' (computing)',subject+' (computer science)',subject+' (computer programming)',
+    'software '+subject,subject,'computer '+subject,'network '+subject,'database '+subject,
+    'communication '+subject,subject+' (programming)'] : [term];
+  const pages=await directArticles(titles,signal,800);
+  const eligible=pages.filter(p=>{
+    const first=publicSentences(p.text)[0];
+    if (!first || !/\b(?:is|refers to|means|represents|symbolizes)\b/i.test(first) ||
+        /\b(?:except|unless|however|formerly|may refer)\b/i.test(p.text)) return false;
+    const title=p.title.toLowerCase();
+    if (!subject) return title===term.toLowerCase() && hasLabel(first.toLowerCase(),title);
+    const qualified = title!==subject && (titles.includes(title) ||
+      (title.split(' (')[0]===subject && /\((operating system|abstract data type|computer networking|high-level programming language)\)$/.test(title)));
+    return hasLabel(first.toLowerCase(),subject) && (qualified || technicalMatch(subject,p.title,p.text));
+  });
+  return eligible.sort((a,b)=>Number(b.title.toLowerCase().startsWith(subject+' ('))-
+    Number(a.title.toLowerCase().startsWith(subject+' (')))[0];
 }
 
 // A single batched request checks conventional technical article titles.
@@ -550,6 +578,18 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         hits = [...new Map(results.flatMap((batch, i) => batch.filter(h => sides[i].urls.has(h.url))
           .slice(0, 2).map(hit => [hit.url, hit] as const))).values()];
       } else {
+        // Guest presets have a fixed provider path and a route-owned cache.
+        const term=!key && !options.cache && definitionTerm(call.query);
+        if (term && presentation) {
+          const direct=await definitionLead(term,plan.subject,signal).catch(()=>undefined);
+          signal.throwIfAborted();
+          if (direct) {
+            options.observe?.('Provider request and filtering',started);
+            return verified([direct],publicSentences(direct.text).slice(0,presentation.style==='direct'?1:2)
+              .map(text=>({source:0,text})),presentation);
+          }
+          requests++;
+        }
         if (!hits.length) {
           if (explanation) requests++;
           hits = await search(plan.queries[0], signal, key, plan.subject ? enrich(plan.subject,true) : undefined);

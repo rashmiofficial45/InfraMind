@@ -105,3 +105,55 @@ test('a role question keeps the mechanism after a generic lead even with three s
   assert.deepEqual(compressEvidence('Explain the role of valves in hydraulic systems',evidence),evidence.slice(0,5));
   assert.equal(compressEvidence('What is a valve?',evidence).length,3);
 });
+
+test('a verified encyclopedia title can answer directly without full text search',async t=>{
+  const query='What is a glacier?';
+  const calls:URL[]=[];
+  t.mock.method(globalThis,'fetch',async (u:URL)=>{
+    calls.push(u);
+    return Response.json({batchcomplete:true,query:{pages:[
+      {pageid:99437,title:'Glacier',extract:'A glacier is a large moving body of ice.'},
+    ]}});
+  });
+  const out=await runLookup({kind:'web',query},new AbortController().signal,ai,undefined,presentationFor(query));
+  assert.equal(out.tool.status,'found');
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].searchParams.get('titles'),'glacier');
+  assert.equal(out.requests,calls.length);
+  assert.equal(out.tool.links[0].url,'https://en.wikipedia.org/?curid=99437');
+});
+
+test('an unrelated title redirect falls back to the original provider query',async t=>{
+  const query='What is a lens?';
+  const calls:URL[]=[];
+  t.mock.method(globalThis,'fetch',async (u:URL)=>{
+    calls.push(u);
+    const page=u.searchParams.has('titles') ? {pageid:91466,title:'Lens (film)',extract:'Lens is a fictional movie.'}
+      : {pageid:91467,index:1,title:'Lens',extract:'A lens is a device that focuses light.'};
+    return Response.json({batchcomplete:true,query:{pages:[page]}});
+  });
+  const out=await runLookup({kind:'web',query},new AbortController().signal,ai,undefined,presentationFor(query));
+  assert.equal(calls.length,2);
+  assert.equal(out.requests,2);
+  assert.equal(calls[1].searchParams.get('gsrsearch'),'a lens');
+  assert.match(out.answer,/focuses light/);
+  assert.doesNotMatch(out.answer,/movie/);
+});
+
+test('an unqualified dictionary sense does not suppress technical fallback',async t=>{
+  const query='What is a bridge?';
+  const calls:URL[]=[];
+  t.mock.method(globalThis,'fetch',async (u:URL)=>{
+    calls.push(u);
+    const scoped=u.searchParams.get('titles')?.includes('bridge (networking)');
+    const page=scoped ? {pageid:8805,title:'Bridge (networking)',extract:'A bridge is a computer networking device.'}
+      : {pageid:8804,index:1,title:'Bridge',extract:'A bridge is a structure across a valley.'};
+    return Response.json({batchcomplete:true,query:{pages:[page]}});
+  });
+  const out=await runLookup({kind:'web',query},new AbortController().signal,ai,undefined,presentationFor(query),{technical:true});
+  assert.equal(out.requests,calls.length);
+  assert.equal(calls.length,3);
+  assert.equal(calls[1].searchParams.get('gsrsearch'),'software bridge');
+  assert.match(out.answer,/networking device/);
+  assert.doesNotMatch(out.answer,/valley/);
+});

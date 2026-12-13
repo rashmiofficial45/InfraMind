@@ -70,7 +70,7 @@ test('spelled-out and abbreviated measurements agree in both directions', async(
   }
 });
 
-test('batched technical fallback ignores unrelated redirects and document text',async t=>{
+test('batched technical title lookup ignores unrelated redirects and document text',async t=>{
   const {runLookup}=await import('./lookup.js');
   const {readConfig}=await import('./config.js');
   const {Ollama}=await import('./ollama.js');
@@ -86,7 +86,8 @@ test('batched technical fallback ignores unrelated redirects and document text',
   });
   const query='What is a bridge?';
   const result=await runLookup({kind:'web',query},new AbortController().signal,new Ollama(readConfig({})),undefined,presentationFor(query),{technical:true});
-  assert.equal(urls.length,2);
+  assert.equal(urls.length,1);
+  assert.ok(new URL(urls[0]).searchParams.get('titles')?.includes('bridge (computing)'));
   assert.equal(result.tool.links[0]?.title,'Bridge (networking)');
   assert.ok(urls.every(u=>new URL(u).hostname==='en.wikipedia.org'));
   assert.equal(result.modelUsed,undefined);
