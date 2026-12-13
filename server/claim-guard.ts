@@ -63,14 +63,20 @@ export function missingClaimMessage(question: string) {
   return 'I could not verify the requested amount or limit from the retrieved passages. Please check the scope, units or source document.';
 }
 
+export function asksForIdentity(question: string) {
+  return personal.test(question) && !/\b(?:team|company|product|file|document|service|project|domain|host) name\b/i.test(question)
+    && !/\bname of (?:the )?(?:team|company|product|file|document|service|project|domain|host)\b/i.test(question);
+}
+
 export function missingClaimEvidence(candidates: readonly Excerpt[], question: string): boolean {
   const q = question.split('\n')[0].trim().replace(/[?.!]+$/, '');
   // Leave procedures, comparisons, multiple requirements and contextual
   // fragments to their own planners. A role can answer an ordinary "who".
+  // "Both" in a condition describes that condition, not two amounts.
+  const request = q.split(/\b(?:after|before|once|when|if)\b/i)[0];
   if (!/^(?:what|which|who|how much|give|show|tell|name)\b/i.test(q) ||
-      /\b(?:and|or|both|compare|versus|why|steps|meaning)\b|[,?;]/i.test(q)) return false;
-  const identity = personal.test(q) && !/\b(?:team|company|product|file|document|service|project|domain|host) name\b/i.test(q)
-    && !/\bname of (?:the )?(?:team|company|product|file|document|service|project|domain|host)\b/i.test(q);
+      /\b(?:and|or|both|compare|versus|why|steps|meaning)\b|[,?;]/i.test(request)) return false;
+  const identity = asksForIdentity(q);
   const field = property.exec(q);
   if (!identity && (!field || !/^(?:what(?: is|'s| was)|how much|give me|show me|tell me)\b/i.test(q) ||
       /\b(?:policy|purpose|process|definition|reason|procedure|meaning|command|approver|owner)\b/i.test(q))) return false;

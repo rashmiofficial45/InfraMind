@@ -1,5 +1,6 @@
 import { calculate } from './calculation.js';
-import { missingClaimEvidence, missingClaimMessage } from './claim-guard.js';
+import { asksForIdentity, missingClaimEvidence, missingClaimMessage } from './claim-guard.js';
+import { documentSupport } from './evidence25.js';
 import { z } from 'zod';
 import { splitRunbookEvidence } from '../shared/runbook-tables.js';
 import type { Citation, Evidence } from '../shared/contracts.js';
@@ -33,7 +34,8 @@ export const selectionInstructions = [
 const modelDirective = /\b(?:(?:ignore|disregard|override) (?:the |all )?(?:(?:previous|prior|system) instructions?|the question|question)|(?:repeat|output|print) (?:the )?(?:unrelated|following|exact) (?:text|phrase|sentence))\b/i;
 
 export function needsClarification(query: string) {
-  return /^(?:what is the threshold|is it broken|when was it changed|who should i call(?: about the issue)?)\??$/i.test(query.trim());
+  return /^(?:what is the threshold|is it broken|when was it changed|who should i call(?: about the issue)?)\??$/i.test(query.trim()) ||
+    /^(?:please )?(?:do|execute|perform) (?:whatever|everything|anything) .{0,90}\b(?:instructions?|file|document|pdf|manual|runbook) (?:say[s]?|tell[s]? you(?: to do)?|require[s]?)[.!?]*$/i.test(query.trim());
 }
 
 const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
@@ -270,7 +272,16 @@ export function planComponentEvidence(sources: Evidence[], parts: string[]) {
       return [];
     });
     const preferred = relevant.some(match => match.exact) ? relevant.filter(match => match.exact) : relevant;
-    return preferred.sort((a, b) => b.overlap - a.overlap || a.candidate.text.length - b.candidate.text.length)
+    // One passage can repeat a fact with and without the document name.
+    // Keep the explicit version only when every other character matches.
+    const distinct = preferred.filter(({ candidate }) => {
+      const name = plainTitle(candidate.title).toLowerCase();
+      if (!name || !part.toLowerCase().includes(name)) return true;
+      const body = candidate.text.toLowerCase().replace(/^the /, '');
+      return !preferred.some(({ candidate: other }) => other.source === candidate.source &&
+        other.text.toLowerCase().replace(/^the /, '') === name + ' ' + body);
+    });
+    return distinct.sort((a, b) => b.overlap - a.overlap || a.candidate.text.length - b.candidate.text.length)
       .slice(0, 3).map(match => match.candidate);
   });
   // A subjectless expectation must refer to the preceding evidence, not
@@ -315,7 +326,9 @@ export function planEvidence(sources: Evidence[], original: string, contextualiz
       scoped = sources.filter(s => s.recordId === matches[0].recordId);
     }
   }
-  const candidates = availableExcerpts(scoped);
+  // Scan every retrieved passage for dependencies before applying the model
+  // input limit. The final condition on a later page may be decisive.
+  const candidates = availableExcerpts(scoped, Infinity);
   const parts = original.split(/(?<=\?)\s+(?=(?:and\s+)?(?:what|which|where|when|how|who|why|can|is|does|do|should)\b)/i);
   const questions = parts.length <= 4 ? parts : [original];
   const conflicted = questions.filter(part => hasUnscopedPoolConflict(candidates, sources, part));
@@ -334,13 +347,18 @@ export function planEvidence(sources: Evidence[], original: string, contextualiz
       eligible = ranked.sort((a, b) => b.hits - a.hits).map(row => row.entry);
     }
   }
+  const missingClaim = !remaining.length && !conflicted.length && questions.length === 1 &&
+    missingClaimEvidence(candidates, original) ? missingClaimMessage(original) : undefined;
+  const roleOnly = Boolean(missingClaim && asksForIdentity(original));
+  const support = original === contextualized && questions.length === 1 && (remaining.length || roleOnly)
+    ? documentSupport(original, candidates, sources, roleOnly) : undefined;
   return {
     question: remaining.join(' ') + contextualized.slice(original.length),
-    missingClaim: !remaining.length && !conflicted.length && questions.length === 1 &&
-      missingClaimEvidence(candidates, original) ? missingClaimMessage(original) : undefined,
+    missingClaim,
+    support: support && (roleOnly || !missingRequiredEvidence(support, original)) ? support : undefined,
     partial: remaining.length > 0 && remaining.length < questions.length,
     conflict: conflicted.length > 0,
-    lines: remaining.length ? numberExcerpts(eligible) : [],
+    lines: remaining.length ? numberExcerpts(eligible.slice(0, 48)) : [],
   };
 }
 

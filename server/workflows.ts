@@ -18,7 +18,7 @@ import { Conversation, Document, Incident, SpaceFile } from './models.js';
 import { recordOperation } from './observability.js';
 import type { GenerationMetrics, Ollama } from './ollama.js';
 import { abstention, componentPrompt, durationComparison, linePrompt, needsClarification,
-  planComponentEvidence, planEvidence, readGroupedSelection, readComponentSelection, readLineSelection } from './grounding.js';
+  planComponentEvidence, planEvidence, readGroupedSelection, readComponentSelection, readLineSelection, readSelection } from './grounding.js';
 import { numericAnswer } from './quantities.js';
 import { demoQuestions } from '../shared/demo.js';
 import { executionPlan, planDocumentQuestion } from './chat-plan.js';
@@ -375,6 +375,8 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           const computed = tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
             : durationComparison(queryPlan.resolved, sources, presentation);
           const scoped = parts.length ? planComponentEvidence(sources, parts) : undefined;
+          const packet = !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
+            !scoped?.groups.every(group => group.ids.length) && plan.support;
           if (plan.conflict && !plan.lines.length) {
             answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
           }
@@ -387,6 +389,18 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             state = 'partial' in computed && computed.partial ? 'partial' : 'answered';
             if (state === 'answered') coveredParts = requestedParts;
             observe('Calculation and citation verification', evidenceStarted);
+          } else if (packet) {
+            stage = 'validation';
+            const validationStarted = performance.now();
+            const selected = readSelection(JSON.stringify({ state: 'answered', quotes: packet }),
+              sources, presentation.format, presentation);
+            observe('Citation verification and rendering', validationStarted);
+            if (selected.state === 'answered') {
+              answer = selected.text + (plan.missingClaim ? '\n\n' + plan.missingClaim : '');
+              state = plan.missingClaim ? 'partial' : 'answered';
+              citations = selected.citations;
+              coveredParts = plan.missingClaim ? 0 : requestedParts;
+            }
           } else if (!tasks.numeric && (scoped?.lines ?? plan.lines).length) {
             const { format } = presentation;
             let proposal = '';
@@ -403,7 +417,9 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
               answer = conflict.note;
             } else if (fields) {
               proposal = JSON.stringify({ lines: fields.ids });
-            } else if (unique.length && scoped?.groups.every(group => group.ids.length === 1) && unique.length === scoped.groups.length) {
+            } else if (unique.length && scoped && unique.length === scoped.groups.filter(g => g.ids.length).length) {
+              // Empty groups cannot be filled by the model. The component
+              // reader still verifies each quote and reports missing items.
               proposal = JSON.stringify({ lines: unique });
             } else {
               const prompt = scoped ? componentPrompt(question, scoped, presentation) :
