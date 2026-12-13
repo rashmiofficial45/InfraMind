@@ -19,7 +19,7 @@ export function explanationPlan(q:string) {
   if (compound) q='Why does '+compound[1]+' not happen '+compound[3];
   const match=/^(?:explain )?(how|why) (?:do|does|did|is|are|can) (?:the |an? )?([\p{L}\d -]+)[?.!]*$/iu.exec(q);
   if (!match || /\b(?:and|or|versus|compare|i|we|you)\b/i.test(match[2])) return;
-  const split=/^(.+?) (?:not )?(work|occur|happen|erupt|form|function|have|turn|make|generate|provide|produce|convert|affect|cause|hold|keep|change|travel|flow|move|create|point|store|float|sink|carry|prevent|reduce|increase|decrease|transfer|send|send out|speed|distribute|protect|improve|drive|help|support|use|lower|rise|fall|fail|run|stop|require|lead|result|allow|enable|release|differ|become|grow|stay|remain|operate|maintain|break|transmit|need|spread|develop|build|remove|avoid)(?: (.+))?$/i.exec(match[2]);
+  const split=/^(.+?) (?:not )?(work|warm|cool|heat|occur|happen|erupt|form|function|have|turn|make|generate|provide|produce|convert|affect|cause|hold|keep|change|travel|flow|move|create|point|store|float|sink|carry|prevent|reduce|increase|decrease|transfer|send|send out|speed|distribute|protect|improve|drive|help|support|use|lower|rise|fall|fail|run|stop|require|lead|result|allow|enable|release|differ|become|grow|stay|remain|operate|maintain|break|transmit|need|spread|develop|build|remove|avoid)(?: (.+))?$/i.exec(match[2]);
   if (!split || split[1].length>62) return;
   const subject=split[1].replace(/([^s])s$/i,'$1').trim();
   const object=split[2].toLowerCase()==='have' ? split[3]?.replace(/([^s])s$/i,'$1') : undefined;
@@ -28,7 +28,9 @@ export function explanationPlan(q:string) {
   const terms=words(match[2]).filter(t=>!['occur','happen','function','form'].includes(t));
   const effect=terms.filter(w=>!words(focus).includes(w));
   const constraint=/\b(?:not|never|only|every|unless|without)\b/i.test(q);
-  return {subject:focus,terms,effect,constraint,why:match[1].toLowerCase()==='why'};
+  const context=/\b(?:in|using|with) (?:an?|the) ([a-z-]+(?: [a-z-]+){1,4})$/i.exec(split[3] ?? '')?.[1];
+  const clause=/\b(?:when|while|under) (.+)$/i.exec(split[3] ?? '')?.[1];
+  return {subject:focus,terms,effect,context,clause,constraint,why:match[1].toLowerCase()==='why'};
 }
 type Plan = NonNullable<ReturnType<typeof explanationPlan>>;
 
@@ -37,6 +39,12 @@ export function identityScore(plan:Plan,title:string) {
   const target=words(plan.subject);
   if (!name.length) return 0;
   if (name.join(' ')===target.join(' ')) return 10;
+  // A provider redirect may name the process instead of the device.
+  // The article must still name the exact queried subject in the proof.
+  if (target.length>=2 && name.length===target.length &&
+      target.slice(0,-1).every((w,i)=>w===name[i]) &&
+      /(?:er|ing)$/.test(target.at(-1)!) && /(?:er|ing)$/.test(name.at(-1)!) &&
+      target.at(-1)!.replace(/(?:er|ing)$/,'')===name.at(-1)!.replace(/(?:er|ing)$/,'')) return 7;
   if (target.length>1 && target[0]===name[0] && name.length<target.length &&
     name.every((t,i)=>t===target[i])) return 5;
   return 0;
@@ -60,6 +68,66 @@ export function articleLines(text:string) {
   return lines;
 }
 
+function scoped(plan:Plan,text:string) {
+  if (plan.context && !words(plan.context).every(t=>has(text,t))) return false;
+  if (!plan.clause) return true;
+  const keys=words(plan.clause).filter(t=>!/^(?:it|than|their|its|while)$/.test(t));
+  return keys.length>0 && keys.every(t=>has(text,t) ||
+    (t==='room' && /\bindoor space\b/i.test(text)) ||
+    (t==='air' && /\boutdoor space\b/i.test(text)));
+}
+
+// A conditional process can span a short sequence of adjacent statements.
+// Retain the intermediate steps, and require both the effect and condition.
+// Never join unrelated sections or reach across a filtered-out sentence.
+export function processWindow(plan:Plan,article:string) {
+  if ((!plan.clause && !plan.context) || plan.constraint) return;
+  const subject=words(plan.subject);
+  const lines=articleLines(article).slice(0,20);
+  const compact=article.replace(/\s+/g,' ');
+  for (let start=0;start<lines.length;start++) {
+    const first=lines[start];
+    if (score(first.text,subject)!==subject.length || historical.test(first.section)) continue;
+    for (let n=2;n<=5 && n+start<=lines.length;n++) {
+      const window=lines.slice(start,start+n);
+      const text=window.map(r=>r.text).join(' ');
+      if (window.some(r=>r.section!==first.section) || historical.test(text) || negation.test(text) ||
+          !compact.includes(text) || text.length>1150) break;
+      if (!scoped(plan,text) || !cause.test(text) || !process.test(text) ||
+          !plan.effect.length || !(has(text,plan.effect[0]) || words(text).includes(plan.effect[0]+'ed')) || !window.slice(1).some(r=>process.test(r.text))) continue;
+      if (limitation.test(lines[start+n]?.text ?? '')) continue;
+      return window.map(r=>r.text);
+    }
+  }
+}
+
+// A redirected device name may only appear in a specific implementation
+// section. Preserve a definition and the directly attributed action instead
+// of ranking generic performance claims about an unrelated component.
+export function deviceAction(plan:Plan,article:string) {
+  if (plan.constraint || plan.clause || plan.context || plan.why || plan.effect.length!==2) return;
+  const subject=words(plan.subject);
+  const [verb,object]=plan.effect;
+  const lines=articleLines(article);
+  for (const [i,line] of lines.entries()) {
+    const name=line.text.toLowerCase().indexOf(plan.subject.toLowerCase()+' ');
+    if (name<0 || name>5 || subject.length<2 || historical.test(line.section+' '+line.text) ||
+        negation.test(line.text) || limitation.test(line.text)) continue;
+    const predicate=line.text.slice(name+plan.subject.length).trim();
+    const first=words(predicate)[0];
+    const directs=verb==='distribute' && /^(?:forwards?|directs?|routes?|sends?)\b/i.test(predicate) &&
+      /\bto (?:one|several|multiple|different|each)\b/i.test(predicate);
+    if (!(first===verb || directs) || !(has(predicate,object) || object==='traffic' &&
+        /\b(?:requests|packets|connections)\b/i.test(predicate))) continue;
+    const before=lines[i-1], after=lines[i+1];
+    const output=[line.text];
+    if (before?.section===line.section && score(before.text,subject)===subject.length &&
+        /\bis (?:usually |typically )?(?:a|an)\b/.test(before.text) && !negation.test(before.text)) output.unshift(before.text);
+    if (after?.section===line.section && limitation.test(after.text)) output.push(after.text);
+    if (output.length>=2 && article.replace(/\s+/g,' ').includes(output.join(' '))) return output;
+  }
+}
+
 // Rank entire statements in their section. An explanation may span an
 // adjacent condition, mechanism and consequence. Keep those together.
 export function explanationEvidence(plan:Plan,title:string,article:string) {
@@ -70,7 +138,7 @@ export function explanationEvidence(plan:Plan,title:string,article:string) {
   // Some introductions enumerate an entire process after an explicit count.
   // Treat a verified list as a single unit rather than a run of fragments.
   const list=/\b(?:operation|process|mechanism) (?:requires|has|involves|consists of) (three|four) [^:\n]{1,40}:\s*\n((?:[^\n]+\.\n){3,4})/i.exec(article.slice(0,1600));
-  if (identity===10 && !plan.constraint && list && score(lines[0].text,plan.effect) && safePassage(list[0])) {
+  if (identity===10 && !plan.constraint && !plan.context && !plan.clause && list && score(lines[0].text,plan.effect) && safePassage(list[0])) {
     const parts=list[2].trim().split('\n').slice(0,list[1].toLowerCase()==='three'?3:4);
     if (parts.length===(list[1].toLowerCase()==='three'?3:4) && parts.every(s=>lines.some(l=>l.text===s))) {
       return {selected:[lines[0].text,...parts],complete:true,lines};
@@ -111,9 +179,9 @@ export function explanationEvidence(plan:Plan,title:string,article:string) {
   }
   const selected=[...ids].sort((a,b)=>a-b).map(i=>lines[i].text);
   const joined=selected.join(' ');
-  const complete=!plan.constraint && (best.causal || best.core && best.active || best.active && best.effect>0) &&
+  const complete=!plan.constraint && scoped(plan,joined) && (best.causal || best.core && best.active || best.active && best.effect>0) &&
     (plan.effect.length===0 || score(joined,plan.effect)>0 || (best.core || best.causal) && selected.length>=2 && score(joined,subject)===subject.length) &&
-    (identity===10 || score(joined,subject)>=1);
+    (identity===10 || score(joined,subject)===subject.length);
   return {selected,complete,lines};
 }
 
@@ -194,7 +262,7 @@ export function riverDestination(name:string,title:string,text:string) {
 }
 
 export function explanationCovered(plan:Plan,text:string) {
-  return score(text,words(plan.subject))===words(plan.subject).length &&
+  return scoped(plan,text) && score(text,words(plan.subject))===words(plan.subject).length &&
     (cause.test(text) || process.test(text)) &&
     (!plan.effect.length || score(text,plan.effect)>0) &&
     (!plan.constraint || /\b(?:not|never|only|unless|except|without)\b/i.test(text));

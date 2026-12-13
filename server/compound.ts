@@ -104,6 +104,14 @@ export function parallelDefinitions(
     ids.push(index+1);
     const next=lines[index+1];
     if (next?.source===lead.source) {
+      // A negated limitation (e.g. does not require a handshake) is
+      // evidence too. Preserve it verbatim if it explicitly names the
+      // verified acronym. A contrary or qualified definition still escalates.
+      if (acronym && hasLabel(next.text,term) && /\bdoes not require\b/i.test(next.text) &&
+          complete(next.text.replace(/does not require/i,'requires')) && safePassage(next.text)) {
+        ids.push(index+2);
+        continue;
+      }
       if (uncertain.test(next.text)) return;
       if (complete(next.text) && safePassage(next.text)) ids.push(index+2);
     }

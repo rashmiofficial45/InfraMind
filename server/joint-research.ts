@@ -51,7 +51,7 @@ export function jointEvidence(plan:JointPlan, articles:Article[], ids:number[]) 
     const first=lines[0];
     if (!first || !mentions(first,i) || doubtful.test(first) || !/\b(is|are|refers to)\b/i.test(first)) return [];
     selected.push({source:id,text:first});
-    return lines.filter(s=>mentions(s,i) && action.test(s) && !doubtful.test(s) &&
+    return lines.filter(s=>mentions(s,i) && action.test(s) && !/\b(?:patent\w*|invented|in (?:18|19)\d\d)\b/i.test(s) && !doubtful.test(s) &&
       !/^(?:this|these|it|they|however|instead|if|for example)\b/i.test(s))
       .map(text=>({source:id,text}));
   });
@@ -63,6 +63,30 @@ export function jointEvidence(plan:JointPlan, articles:Article[], ids:number[]) 
   if (bridge) {
     if (!selected.some(l=>l.text===bridge.text)) selected.push(bridge);
     return {selected,complete:true};
+  }
+  // A paragraph can explain the effect before listing the mechanisms.
+  // Require a named partner and explicit action in the same continuous
+  // section of a verified subject article. Preserve alternatives and limits.
+  const equivalent:Record<string,RegExp>={
+    visitor:/\bclients?\b/i, nearby:/\b(?:nearest|closest)\b/i,
+    server:/\bservice nodes?\b/i, route:/\b(?:routing|directs?)\b/i,
+  };
+  if (plan.goal.length>=2) for (const [i,id] of ids.entries()) {
+    const body=articles[id].text;
+    const lines=articleLines(body);
+    for (const [end,row] of lines.entries()) {
+      if (!mentions(row.text,1-i) || !/^(?:these|examples) include\b/i.test(row.text)) continue;
+      for (let start=end-1;start>=Math.max(0,end-3);start--) {
+        const window=lines.slice(start,end+1);
+        const proof=window.map(s=>s.text).join(' ');
+        if (window[0].section!==row.section || doubtful.test(proof) ||
+            !body.replace(/\s+/g,' ').includes(proof) || proof.length>900) break;
+        if (!action.test(window[0].text) || /^(?:this|these|they|it) /i.test(window[0].text) ||
+            !plan.goal.every(t=>includes(proof,t)||includes(proof,t+'s')||equivalent[t]?.test(proof))) continue;
+        selected.push(...window.map(({text})=>({source:id,text})));
+        return {selected,complete:true};
+      }
+    }
   }
   // A pair of definitions alone cannot demonstrate a causal connection.
   // Preserve related mechanisms separately and name the unsupported link.

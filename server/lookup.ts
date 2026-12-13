@@ -1,9 +1,11 @@
-import { geographicPlan, featureLink, riverDestination, explanationCovered, articleLines, compressEvidence, conditionTerm, dependencyEvidence, explanationEvidence, explanationPlan, identityScore, type Passage } from './adaptive.js';
+import { dependentPlan, dependentEvidence } from './dependent.js';
+import { definitionBlock, embeddedDefinition, roleEvidence } from './subject-evidence.js';
+import { deviceAction, processWindow, geographicPlan, featureLink, riverDestination, explanationCovered, articleLines, compressEvidence, conditionTerm, dependencyEvidence, explanationEvidence, explanationPlan, identityScore, type Passage } from './adaptive.js';
 import { compoundEvidence, parallelDefinitions } from './compound.js';
 import { jointEvidence, jointPlan, subjectArticles } from './joint-research.js';
 import { publicExpansion, articleCache, mechanismLines, hasLabel, rankedPassages, safePassage, titleScore } from './research.js';
 import { propertyLines, partialPropertyLines, definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered,
-  comparisonClaimScore, comparisonTitleScore, conflictingReadings, directContrast } from './web-plan.js';
+  comparisonClaimScore, comparisonTitleScore, conflictingReadings, directContrast, comparisonRecoveryQuery } from './web-plan.js';
 import { z } from 'zod';
 import type { PublicLookup, ToolResult } from '../shared/lookup.js';
 import { offsetMinutes } from './calculation.js';
@@ -157,11 +159,16 @@ function definitionTerm(query:string) {
   return term;
 }
 
-async function definitionLead(term:string,subject:string|undefined,signal:AbortSignal) {
+async function definitionLead(term:string,subject:string|undefined,signal:AbortSignal,direct:boolean) {
   const titles=subject ? [subject+' (computing)',subject+' (computer science)',subject+' (computer programming)',
     'software '+subject,subject,'computer '+subject,'network '+subject,'database '+subject,
     'communication '+subject,subject+' (programming)'] : [term];
   const pages=await directArticles(titles,signal,800);
+  if (!subject && pages.length===1) {
+    const [hit]=pages;
+    const block=definitionBlock(term,hit.title,hit.text,direct);
+    if (block) return {hit,block};
+  }
   const eligible=pages.filter(p=>{
     const first=publicSentences(p.text)[0];
     if (!first || !/[.!?]$/.test(first) || !/\b(?:is|refers to|means|represents|symbolizes|occurs when)\b/i.test(first) ||
@@ -173,8 +180,9 @@ async function definitionLead(term:string,subject:string|undefined,signal:AbortS
       (title.split(' (')[0]===subject && /\((operating system|abstract data type|computer networking|high-level programming language)\)$/.test(title)));
     return hasLabel(first.toLowerCase(),subject) && (qualified || technicalMatch(subject,p.title,p.text));
   });
-  return eligible.sort((a,b)=>Number(b.title.toLowerCase().startsWith(subject+' ('))-
+  const hit=eligible.sort((a,b)=>Number(b.title.toLowerCase().startsWith(subject+' ('))-
     Number(a.title.toLowerCase().startsWith(subject+' (')))[0];
+  if (hit) return {hit,block:publicSentences(hit.text).slice(0,direct ? 1 : 2)};
 }
 
 // A redirect to a disambiguation page can leave the ranked search as the
@@ -192,8 +200,10 @@ function scopedDefinition(term:string, hits:Finding[]) {
   if (!first || !/[.!?]$/.test(first) ||
       !['','the ','a ','an '].some(article=>normalize(first).startsWith(prefix+article+normalize(term)+' ')) ||
       !/\b(?:is|refers to|means)\b/i.test(first) ||
-      /\b(?:except|unless|however|formerly|may refer|not|never)\b/i.test(hit.text)) return;
-  return lines.slice(0,2).filter(text=>/[.!?]$/.test(text)).map(text=>({source:hits.indexOf(hit),text}));
+      /\b(?:except|unless|however|formerly|may refer|not|never)\b/i.test(first)) return;
+  const block=definitionBlock(term,term,hit.text,false);
+  if (!block) return;
+  return block.map(text=>({source:hits.indexOf(hit),text}));
 }
 
 // A single batched request checks conventional technical article titles.
@@ -405,7 +415,7 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
     const candidate = scored.find(({p,score}) => score && !/may (?:also )?refer to:/i.test(p.text))?.p ??
       (/^[A-Z] /.test(term) ? pages.find(p => !/wildcard|list of/i.test(p.title)) : undefined);
     if (!candidate || (!mechanism && candidate.text && !plan.cause && !/^[A-Z] /.test(term) &&
-        (!plan.dimensions || dimensionsCovered(plan.dimensions,candidate.text,term)))) return pages;
+        (!plan.dimensions || dimensionsCovered(plan.dimensions,candidate.text,term,plan.terms)))) return pages;
     const article = await articleFor(candidate);
     if (!article || /may (?:also )?refer to:/i.test(article.slice(0,200))) return pages;
     const ranking = performance.now();
@@ -425,6 +435,27 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
   try {
     if (call.kind === 'location') matches = (await location(call.query, signal)).slice(0, 3);
     else {
+      const chain = !key && presentation && dependentPlan(call.query);
+      if (chain && presentation) {
+        let count=0;
+        const result = await dependentEvidence(chain,{
+          titles: names=>{ count++; return directArticles(names,signal,2000); },
+          search: term=>{ count++; return search(term,signal,undefined,undefined,'2000'); },
+          expand:articleFor,
+        }).catch(()=>undefined);
+        signal.throwIfAborted();
+        options.observe?.('Deep research',started);
+        requests+=count;
+        if (result) {
+          requests--; // No fallback search required.
+          const out=verified(result.sources,result.rows,presentation);
+          if (result.gap) {
+            tool.status='partial';
+            out.answer+='\n\nI could not verify '+result.gap+'.';
+          }
+          return out;
+        }
+      }
       const joint = !key && mechanism && presentation && jointPlan(call.query);
       if (joint && presentation) {
         // Both titles in one request. Only expand when the introductions
@@ -503,6 +534,11 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
           .sort((a,b)=>identityScore(explanation,b.title)-identityScore(explanation,a.title))[0];
         if (exact) {
           const text=await articleFor(exact) || exact.text;
+          const window=processWindow(explanation,text) ?? deviceAction(explanation,text);
+          if (window) {
+            options.observe?.('Balanced research',mark);
+            return verified([exact],window.map(text=>({source:0,text})),presentation);
+          }
           const result=explanationEvidence(explanation,exact.title,text);
           const dependency=explanation.constraint ? conditionTerm(text.slice(0,600)) : undefined;
           if (dependency && normalize(dependency)!==normalize(exact.title)) {
@@ -526,11 +562,28 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
             options.observe?.('Balanced research',mark);
             return verified([exact],result.selected.map(text=>({source:0,text})),presentation);
           }
+          // One bounded recovery for an explicitly named use case.
+          // Only search words from the approved public question.
+          let example:Finding|undefined;
+          if (explanation.context && !explanation.constraint) {
+            requests++;
+            const extra=await search(explanation.subject+' '+explanation.context,signal,undefined,undefined,'1800').catch(()=>[]);
+            signal.throwIfAborted();
+            for (const hit of extra) {
+              const lead=articleLines(hit.text).slice(0,4).map(l=>l.text).join(' ');
+              if (!example && hit.url!==exact.url && [explanation.subject,...explanation.context.split(' ')].every(
+                t=>hasLabel(lead.toLowerCase(),t.toLowerCase()))) example={...hit,text:lead};
+              const proof=processWindow(explanation,hit.text);
+              if (!proof) continue;
+              options.observe?.('Deep research',mark);
+              return verified([hit],proof.map(text=>({source:0,text})),presentation);
+            }
+          }
           // Keep the verified subject available for the single selector pass.
           // An off-topic first hit must never displace an exact subject.
           if (result && !explanation.constraint) {
             exact.text=[...new Set([...result.selected,...publicSentences(exact.text)])].join(' ');
-            hits=[exact];
+            hits=example ? [exact,example] : [exact];
           }
         }
         options.observe?.('Deep research',mark);
@@ -546,22 +599,31 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         signal.throwIfAborted();
         if (batches.every(batch => batch.status === 'rejected')) throw new Error('Search unavailable');
         const results = batches.map(batch => batch.status === 'fulfilled' ? batch.value : []);
+        let sharedContrast: Finding | undefined;
         if (!key && !plan.cause) {
           // One additional search for the first missing side only. Keep the
           // original subject checks even when the provider resolves an alias.
           let missing = terms.findIndex((term,i)=>!results[i].some(h=>subjectMatch(term,h.title,h.text)));
+          const identified = missing < 0;
           if (missing<0 && plan.dimensions && !directContrast(terms,plan.dimensions,
             results.flat().flatMap((hit,source)=>publicSentences(hit.text,16).map(text=>({source,text}))))) {
             missing = terms.findIndex((term,i)=>!results[i].some(h=>subjectMatch(term,h.title,h.text) &&
-              dimensionsCovered(plan.dimensions!,h.text,term)));
+              dimensionsCovered(plan.dimensions!,h.text,term,plan.terms)));
           }
           if (missing>=0 && (/^[A-Z]{2,8}$/.test(terms[missing]) || plan.dimensions)) {
             requests++;
             const expansion = publicExpansion(terms[missing],results.flat().map(h=>h.text));
-            const query = expansion ?? (plan.queries[missing]!==terms[missing] ? terms[missing]
+            const combined = identified && plan.dimensions && plan.queries[missing] !== terms[missing]
+              ? comparisonRecoveryQuery(terms,plan.dimensions,missing) : undefined;
+            const query = expansion ?? combined ?? (plan.queries[missing]!==terms[missing] ? terms[missing]
               : terms[missing]+' '+(plan.dimensions || 'definition'));
             const extra = await search(query,signal,undefined,undefined,plan.dimensions ? '1400' : '800').catch(()=>[]);
             signal.throwIfAborted();
+            if (combined && plan.dimensions) {
+              const proof=directContrast(terms,plan.dimensions,extra.flatMap((hit,source)=>
+                publicSentences(hit.text,16).map(text=>({source,text}))));
+              if (proof) sharedContrast = {...extra[proof.source],text:proof.text};
+            }
             const known = new Set(results[missing].map(hit=>hit.url));
             results[missing].push(...extra.filter(hit=>!known.has(hit.url)));
           }
@@ -570,7 +632,7 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         sides = terms.map((term, index) => {
           const score = (hit:Finding) => plan.dimensions
             ? comparisonTitleScore(term,hit.title,hit.text,plan.dimensions) +
-              (dimensionsCovered(plan.dimensions,hit.text,term) ? 16 : 0)
+              (dimensionsCovered(plan.dimensions,hit.text,term,plan.terms) ? 16 : 0)
             : Number(topic(hit.title)===topic(term));
           const matches = results[index].filter(hit => subjectMatch(term, hit.title, hit.text))
             .sort((a,b) => score(b)-score(a));
@@ -624,15 +686,16 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         }
         hits = [...new Map(results.flatMap((batch, i) => batch.filter(h => sides[i].urls.has(h.url))
           .slice(0, 2).map(hit => [hit.url, hit] as const))).values()];
+        if (sharedContrast && !hits.some(h=>h.url===sharedContrast!.url)) hits.push(sharedContrast);
       } else {
         // Guest presets have a fixed provider path and a route-owned cache.
         const term=!key && !options.cache && definitionTerm(call.query);
         if (term && presentation) {
-          const direct=await definitionLead(term,plan.subject,signal).catch(()=>undefined);
+          const direct=await definitionLead(term,plan.subject,signal,presentation.style==='direct').catch(()=>undefined);
           signal.throwIfAborted();
           if (direct) {
             options.observe?.('Provider request and filtering',started);
-            return verified([direct],publicSentences(direct.text).slice(0,presentation.style==='direct'?1:2)
+            return verified([direct.hit],direct.block
               .map(text=>({source:0,text})),presentation);
           }
           requests++;
@@ -642,6 +705,9 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
           hits = await search(plan.queries[0], signal, key, plan.subject ? enrich(plan.subject,true) : undefined);
         }
         if (term && !plan.subject && presentation) {
+          const exact=hits.find(h=>topic(h.title)===topic(term));
+          const block=exact && definitionBlock(term,exact.title,exact.text,presentation.style==='direct');
+          if (block) return verified([exact],block.map(text=>({source:0,text})),presentation);
           const scoped = scopedDefinition(term,hits);
           if (scoped) return verified(hits,presentation.style==='direct' ? scoped.slice(0,1) : scoped,presentation);
         }
@@ -666,11 +732,19 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         }
         if (plan.subject) {
           const subject = plan.subject;
+          const adjacent = hits.find(h=>hasLabel(h.title.toLowerCase(),subject) &&
+            !/^(list of|history of) /i.test(h.title) && !technicalMatch(subject,h.title,h.text));
           hits = hits.filter(h => technicalMatch(subject, h.title, h.text))
             .sort((a,b) => Number(topic(b.title) === topic(plan.queries[0])) - Number(topic(a.title) === topic(plan.queries[0]))).slice(0,1);
           if (!key && !hits.length) {
             requests++;
             hits = (await technicalDefinitions(subject,signal)).slice(0,1);
+            if (!hits.length && adjacent && presentation) {
+              const start=performance.now();
+              const evidence=embeddedDefinition(subject,adjacent.title,await articleFor(adjacent));
+              options.observe?.('Deep research',start);
+              if (evidence) return verified([adjacent],evidence.map(text=>({text,source:0})),presentation);
+            }
           }
         }
       }
@@ -695,7 +769,7 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
     options.observe?.('Public evidence extraction',extraction);
     const compression = performance.now();
     if (!key && !sides.length) {
-      const proof=presentation && compoundEvidence(call.query,hits);
+      const proof=presentation && (compoundEvidence(call.query,hits) ?? roleEvidence(call.query,hits));
       if (proof && presentation) {
         options.observe?.('Balanced research',started);
         return verified(hits,proof,presentation);
@@ -826,9 +900,9 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         if (entries.some(Boolean)) {
           tool.markdown = true;
           const conflict = (plan.dimensions ?? '').split(/,|\band\b/i).some(d=>sides.some(side=>
-            conflictingReadings(d.trim(),lines.filter(l=>side.urls.has(hits[l.source].url)).map(l=>l.text))));
+            conflictingReadings(d.trim(),lines.filter(l=>side.urls.has(hits[l.source].url)).map(l=>l.text),side.term)));
           tool.status = !partialIds && !plan.cause && !conflict && entries.every((e,i) => e &&
-            dimensionsCovered(plan.dimensions ?? '',e.text,sides[i].term)) ? 'found' : 'partial';
+            dimensionsCovered(plan.dimensions ?? '',e.text,sides[i].term,plan.terms)) ? 'found' : 'partial';
           tool.links = [...new Set(entries.flatMap(entry => entry ? [entry.source] : []))]
             .map(index => ({ title: hits[index].title, url: hits[index].url }));
           const rows = sides.map((side, index) => '| ' + literal(side.term) + ' | ' +
@@ -840,7 +914,7 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
           if (conflict) answer+='\n\nSources report conflicting measurements. Check their conditions before comparing them.';
           else if (tool.status === 'partial' && entries.every(Boolean)) {
             const gaps = sides.flatMap((side,i)=>(plan.dimensions ?? '').split(/,|\band\b/i)
-              .filter(d=>d.trim() && !dimensionsCovered(d,entries[i]!.text,side.term))
+              .filter(d=>d.trim() && !dimensionsCovered(d,entries[i]!.text,side.term,plan.terms))
               .map(d=>literal(side.term+' — '+d.trim())));
             answer += '\n\nMissing evidence for '+(gaps.join(', ') || 'the full explanation')+'.';
           }
