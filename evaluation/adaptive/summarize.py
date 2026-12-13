@@ -14,7 +14,8 @@ import statistics
 import sys
 
 
-SUITES = dict(original=60, refinement=14, research=166, unseen=45, guest=45, adaptive=44)
+SUITES = dict(original=60, refinement=14, research=166, unseen=45, guest=45, adaptive=44,
+              generalization=27)
 GENERATIONS = {'promptTokens', 'tokens', 'tokensPerSecond', 'modelLoadMs', 'promptEvalMs',
                'generationMs', 'firstTokenMs'}
 STAGES = {
@@ -24,7 +25,7 @@ STAGES = {
     'Model evidence selection', 'Passage ranking and deduplication', 'Provider request and filtering',
     'Public evidence extraction', 'Public lookup', 'Public lookup failed', 'Public query planning',
     'Public selection validation', 'Web evidence selection', 'Web model queue',
-    'Deep research', 'Balanced research', 'Fast research',
+    'Deep research', 'Balanced research', 'Fast research', 'Requirement verification',
 }
 
 
@@ -72,7 +73,8 @@ def sanitize(suite, row):
                 valid=flag(row.get('validCitationRanges', row.get('valid'))),
                 markers=number(row.get('citationCount')), stream=flag(row.get('streamMatches')),
                 calls=calls, tools=number(execution.get('toolCalls')),
-                embedding=number(execution.get('embeddingMs')), stages=stages)
+                embedding=number(execution.get('embeddingMs')), stages=stages,
+                **{k: number(row[k]) for k in ('retries', 'retryMs') if k in row})
 
 
 def load(root, suites):
@@ -177,8 +179,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
     parser.add_argument('--baseline', action='store_true', help='Read the five 2.3 suites only')
+    parser.add_argument('--fresh', action='store_true', help='Export only the separate frozen 2.5 holdout')
     args = parser.parse_args()
-    rows = load(args.directory, [s for s in SUITES if s!='adaptive' or not args.baseline])
+    if args.fresh and args.baseline:
+        parser.error('Choose either --fresh or --baseline')
+    suites = ['generalization'] if args.fresh else [
+        s for s in SUITES if s!='generalization' and (s!='adaptive' or not args.baseline)]
+    rows = load(args.directory, suites)
     summarize(rows)
     resources(args.directory/'samples')
     if (args.directory/'diag.samples').exists():

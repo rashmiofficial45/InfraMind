@@ -12,15 +12,15 @@ const email = process.env.INFRAMIND_REPLAY_EMAIL;
 const password = process.env.INFRAMIND_REPLAY_PASSWORD;
 assert(email && password, 'Set the disposable account credentials in environment variables.');
 const suite = process.env.INFRAMIND_REPLAY_SUITE ?? 'original';
-assert(['original', 'unseen', 'research', 'refinement', 'adaptive'].includes(suite));
+assert(['original', 'unseen', 'research', 'refinement', 'adaptive', 'generalization'].includes(suite));
 const dataset = new URL(suite === 'original' ? './' : '../' + suite + '/', import.meta.url);
 const cases = JSON.parse(await readFile(new URL('./cases.json', dataset), 'utf8'));
-const files = new URL('./fixtures/', dataset);
+const files = new URL(suite === 'generalization' ? '../adaptive/fixtures/' : './fixtures/', dataset);
 const chatIds = new Set();
 let cookie;
 let spaceId;
 
-async function request(path, method = 'GET', body, retries = 2) {
+async function request(path, method = 'GET', body, retryStats) {
   const headers = cookie ? { cookie } : {};
   if (body && !(body instanceof FormData)) {
     headers['content-type'] = 'application/json';
@@ -30,10 +30,15 @@ async function request(path, method = 'GET', body, retries = 2) {
     const response = await fetch(new URL('/api' + path, origin), {
       method, body, headers, redirect: 'error', signal: AbortSignal.timeout(300_000),
     });
-    if (response.status !== 429 || attempt === retries) return response;
+    if (response.status !== 429 || attempt === 2) return response;
     const seconds = Number(response.headers.get('retry-after'));
     await response.body?.cancel();
+    const start = performance.now();
     await delay((Number.isFinite(seconds) && seconds > 0 ? seconds + 1 : 61) * 1000);
+    if (retryStats) {
+      retryStats.retries++;
+      retryStats.retryMs += performance.now() - start;
+    }
   }
 }
 async function json(path, method, payload) {
@@ -64,11 +69,12 @@ try {
     if (process.env.INFRAMIND_CONTROLLED === '1' && process.env.INFRAMIND_SMOKE_ID && test.id !== process.env.INFRAMIND_SMOKE_ID) continue;
     if ((suite === 'research' || suite === 'adaptive') && process.env.INFRAMIND_REPLAY_SPLIT && test.split !== process.env.INFRAMIND_REPLAY_SPLIT) continue;
     const started = performance.now();
+    const retryStats = {retries: 0, retryMs: 0};
     const group = test.group ?? test.id[0];
     const { question, mode, style } = test;
     const response = await request('/chat', 'POST', {
       question, mode, style, spaceId, conversationId: conversations[group],
-    });
+    }, retryStats);
     let done, error, firstTextMs, firstEventMs, verifiedMs, streamed = '';
     if (response.ok && response.body) {
       const input = createInterface({ input: Readable.fromWeb(response.body), crlfDelay: Infinity });
@@ -94,7 +100,7 @@ try {
           range.start >= 0 && range.end > range.start && range.end <= source.text.length);
     });
     console.log(JSON.stringify({ controlled: process.env.INFRAMIND_CONTROLLED === '1', id: test.id, status: response.status, error, firstTextMs, firstEventMs, verifiedMs, streamMatches: done?.answer === streamed,
-      validCitationRanges, citationCount: done?.citations?.length,
+      validCitationRanges, citationCount: done?.citations?.length, ...retryStats,
       ...(done ? { quotes: done?.citations?.map(c => {
         const source = done.sources.find(s => s.id === c.sourceId);
         return c.ranges.map(r=>source?.text.slice(r.start,r.end));
