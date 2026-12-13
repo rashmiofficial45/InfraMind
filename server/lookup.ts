@@ -1,8 +1,8 @@
 import { geographicPlan, featureLink, riverDestination, explanationCovered, articleLines, compressEvidence, conditionTerm, dependencyEvidence, explanationEvidence, explanationPlan, identityScore, type Passage } from './adaptive.js';
-import { compoundEvidence } from './compound.js';
+import { compoundEvidence, parallelDefinitions } from './compound.js';
 import { jointEvidence, jointPlan, subjectArticles } from './joint-research.js';
 import { publicExpansion, articleCache, mechanismLines, hasLabel, rankedPassages, safePassage, titleScore } from './research.js';
-import { propertyLines, definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered,
+import { propertyLines, partialPropertyLines, definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered,
   comparisonClaimScore, comparisonTitleScore, conflictingReadings, directContrast } from './web-plan.js';
 import { z } from 'zod';
 import type { PublicLookup, ToolResult } from '../shared/lookup.js';
@@ -771,8 +771,14 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
       }
       const ids = !key && !plan.cause && plan.dimensions && verifiedSubjects
         ? propertyLines(plan.dimensions,lines,definitions.map(d=>d!.source),maxSelections,plan.terms) : undefined;
+      const partialIds = !ids && !key && !plan.cause && plan.dimensions && verifiedSubjects && plan.terms
+        ? partialPropertyLines(plan.dimensions,lines,definitions.map(d=>d!.source),maxSelections,plan.terms) : undefined;
+      const definitionsOnly = !key && !explicit && !pair && !plan.cause && !plan.dimensions && plan.terms
+        ? parallelDefinitions(plan.terms,definitions,hits,lines) : undefined;
       if (ids) {
         raw = JSON.stringify({lines:ids});
+      } else if (partialIds || definitionsOnly) {
+        raw = JSON.stringify({lines:partialIds ?? definitionsOnly});
       } else if (explicit && !pair) {
         raw = JSON.stringify({lines:[...new Set(definitions.flatMap(d=>lines.flatMap((l,i)=>
           l.source===d!.source ? [i+1] : []).slice(0,2)))].slice(0,maxSelections)});
@@ -821,7 +827,7 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
           tool.markdown = true;
           const conflict = (plan.dimensions ?? '').split(/,|\band\b/i).some(d=>sides.some(side=>
             conflictingReadings(d.trim(),lines.filter(l=>side.urls.has(hits[l.source].url)).map(l=>l.text))));
-          tool.status = !plan.cause && !conflict && entries.every((e,i) => e &&
+          tool.status = !partialIds && !plan.cause && !conflict && entries.every((e,i) => e &&
             dimensionsCovered(plan.dimensions ?? '',e.text,sides[i].term)) ? 'found' : 'partial';
           tool.links = [...new Set(entries.flatMap(entry => entry ? [entry.source] : []))]
             .map(index => ({ title: hits[index].title, url: hits[index].url }));

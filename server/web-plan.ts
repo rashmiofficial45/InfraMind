@@ -240,3 +240,56 @@ export function propertyLines(dimensions: string, lines: {text:string; source:nu
   }
   return ids.size<=limit ? [...ids].sort((a,b)=>a-b) : undefined;
 }
+
+// Fallback after complete comparisons. A selector cannot recover an absent
+// fact from the same lines. Keep the supported parts, plus a neutral
+// definition for an otherwise empty side, and leave the gap visible.
+export function partialPropertyLines(dimensions:string, lines:{text:string;source:number}[],
+  sources:number[], limit:number, terms:string[]): number[] | undefined {
+  const parts = properties(dimensions);
+  if (!parts.length || parts.length>4 || sources.length<2 || sources.length!==terms.length ||
+      new Set(sources).size!==sources.length ||
+      new Set(terms.map(t=>termsOf(t).join(' '))).size!==terms.length) return;
+  const rows = lines.map((line,i)=>({...line,id:i+1}));
+  if (rows.some(row=>sources.includes(row.source) && !safePassage(row.text))) return;
+  const ids = new Set<number>();
+  const optional = new Set<number>();
+  let missing = false, supported = false;
+  for (const [i,source] of sources.entries()) {
+    const term = terms[i];
+    const named = rows.filter(row=>namesSubject(term,row.text));
+    const candidates = named.filter(row=>row.source===source && !historical.test(row.text) &&
+      !/\b(?:might|reportedly|allegedly|possibly|rumou?red|may refer to)\b/i.test(row.text));
+    const definition = candidates.find(({text})=>{
+      const verb = /\b(?:is|are|refers to|means)\b/i.exec(text);
+      return verb && namesSubject(term,text.slice(0,verb.index)) &&
+        !/\b(?:than|compared (?:to|with)|unlike|versus|whereas)\b/i.test(text) &&
+        !parts.some(part=>comparisonClaimScore(part,text));
+    });
+    let hasClaim = false;
+    for (const part of parts) {
+      if (conflictingReadings(part,named.map(row=>row.text))) return;
+      const best = candidates.filter(({text})=>{
+        if (!subjectClaim(part,text,term) || !dimensionsCovered(part,text,term)) return false;
+        // A relative measurement against a different product does not
+        // establish how the requested pair compares.
+        if (/\b(?:than|compared (?:to|with)|unlike|versus|whereas|advantages? over)\b/i.test(text) &&
+            !terms.some((peer,j)=>i!==j && namesSubject(peer,text))) return false;
+        return comparisonClaimScore(part,text)>=3;
+      }).sort((a,b)=>comparisonClaimScore(part,b.text)-comparisonClaimScore(part,a.text))[0];
+      if (best) {
+        ids.add(best.id);
+        hasClaim = supported = true;
+      } else missing = true;
+    }
+    if (!hasClaim && !definition) return;
+    if (definition) (hasClaim ? optional : ids).add(definition.id);
+  }
+  if (!missing || !supported || ids.size>limit) return;
+  for (const id of optional) if (ids.size<limit) ids.add(id);
+  // A single selected sentence can cover several properties. Never mark a
+  // complete comparison partial or select a misleading subset of its facts.
+  if (sources.every((source,i)=>dimensionsCovered(dimensions,
+    rows.filter(r=>r.source===source && ids.has(r.id)).map(r=>r.text).join(' '),terms[i]))) return;
+  return [...ids].sort((a,b)=>a-b);
+}

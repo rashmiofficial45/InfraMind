@@ -76,3 +76,37 @@ export function compoundEvidence(query: string, hits: Hit[]): Passage[] | undefi
     return [...chosen];
   }
 }
+
+// Plain comparisons can be answered with independent definitions. Resolve
+// plural redirects and explicit abbreviations without borrowing a definition
+// from a different subject. A title qualifier needs a shared domain.
+export function parallelDefinitions(
+  terms:string[], leads:(Passage | undefined)[], hits:Hit[], lines:Passage[],
+) {
+  if (terms.length<2 || terms.length>4 || terms.length!==leads.length ||
+      new Set(leads.map(l=>l?.source)).size!==terms.length) return;
+  const ids:number[]=[];
+  for (const [i,term] of terms.entries()) {
+    const lead=leads[i];
+    if (!lead || !complete(lead.text) || !safePassage(lead.text) ||
+        !/\b(?:is|are|refers to)\b/i.test(lead.text)) return;
+    const hit=hits[lead.source];
+    const title=hit.title.replace(/ \([^)]+\)$/,'');
+    const qualifier=hit.title.slice(title.length).trim().slice(1,-1);
+    if (qualifier && (qualifier.length<4 || !leads.every(l=>l && mentions(l.text,qualifier)))) return;
+    const acronym=/^[A-Z]{2,8}$/.test(term) && lead.text.includes('('+term+')') &&
+      title.split(/\s+/).map(t=>t[0]).join('').toUpperCase()===term;
+    if (!acronym && ![normalize(title),normalize(title)+'s'].includes(normalize(term))) return;
+    const before=lead.text.split(/\b(?:is|are|refers to)\b/i)[0];
+    if (!mentions(before,title) || !safePassage(hit.title+' '+hit.text)) return;
+    const index=lines.indexOf(lead);
+    if (index<0) return;
+    ids.push(index+1);
+    const next=lines[index+1];
+    if (next?.source===lead.source) {
+      if (uncertain.test(next.text)) return;
+      if (complete(next.text) && safePassage(next.text)) ids.push(index+2);
+    }
+  }
+  return ids;
+}
