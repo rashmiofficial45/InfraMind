@@ -5,9 +5,9 @@ import { indexEvidence, readSelection } from './grounding.js';
 
 const units = new Map<string, [string, number]>();
 for (const [dimension, scales] of Object.entries({
-  duration: { ms: .001, second: 1, minute: 60, hour: 3600, day: 86400, week: 604800 },
+  duration: { ms: .001, millisecond: .001, second: 1, minute: 60, hour: 3600, day: 86400, week: 604800 },
   data: { byte: 1, kb: 1000, mb: 1e6, gb: 1e9, kib: 1024, mib: 1048576, gib: 1073741824 },
-  length: { meter: 1, km: 1000, cm: .01 },
+  length: { meter: 1, km: 1000, kilometer: 1000, cm: .01, centimeter: .01 },
 })) {
   for (const [unit, scale] of Object.entries(scales)) units.set(unit, [dimension, scale]);
 }

@@ -1,4 +1,4 @@
-import { rankedPassages, safePassage, titleScore } from './research.js';
+import { hasLabel, rankedPassages, safePassage, titleScore } from './research.js';
 import { definitionPair, webPlan, subjectMatch, technicalMatch, dimensionsCovered } from './web-plan.js';
 import { z } from 'zod';
 import type { PublicLookup, ToolResult } from '../shared/lookup.js';
@@ -125,6 +125,31 @@ async function search(query: string, signal: AbortSignal, key?: string, enrich?:
   const pages = (data.query?.pages ?? []).sort((a,b) => a.index - b.index).slice(0, 3)
     .map(p => ({ title: p.title, url: 'https://en.wikipedia.org/?curid=' + p.pageid, text: plain(p.extract ?? '') }));
   return (enrich ? await enrich(pages) : pages).filter(p => p.text && safePassage(p.text) && !/may (?:also )?refer to:/i.test(p.text));
+}
+
+// A single batched request checks conventional technical article titles.
+// Resolve MediaWiki aliases internally. Never follow an outbound redirect.
+async function technicalDefinitions(subject: string, signal: AbortSignal): Promise<Finding[]> {
+  const qualifiers = ['computing','computer science','computer programming','programming','networking','software engineering'];
+  const titles = [...qualifiers.map(q=>subject+' ('+q+')'),
+    ...['computer','network','database','communication'].map(q=>q+' '+subject)];
+  const data = await get('https://en.wikipedia.org/w/api.php',{
+    action:'query',titles:titles.join('|'),prop:'extracts',exintro:'1',explaintext:'1',
+    exlimit:'10',exchars:'650',format:'json',formatversion:'2',redirects:'1',
+  },signal);
+  const pages = z.object({query:z.object({pages:z.array(z.object({
+    pageid:z.number().int().positive().optional(),title:z.string(),extract:z.string().optional(),
+  }))})}).parse(data).query.pages;
+  return pages.flatMap(p=>{
+    const text = plain(p.extract ?? '');
+    const first = publicSentences(text)[0];
+    if (!p.pageid || !first || !safePassage(text) || /may (?:also )?refer to:/i.test(text)) return [];
+    const title = p.title.toLowerCase();
+    const label = title.split(' (')[0];
+    if (!titles.includes(title) && !(label===subject && /\((operating system|data structure|abstract data type|computer networking)\)$/.test(title))) return [];
+    if (!hasLabel(first.toLowerCase(),subject) || !/\b(is|refers to|means|represents|symbolizes)\b/i.test(first)) return [];
+    return [{title:p.title,url:'https://en.wikipedia.org/?curid='+p.pageid,text}];
+  }).sort((a,b)=>Number(b.title.toLowerCase().startsWith(subject+' ('))-Number(a.title.toLowerCase().startsWith(subject+' (')));
 }
 
 function publicSentences(text: string) {
@@ -346,12 +371,12 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
         }
         if (plan.subject) {
           const subject = plan.subject;
-          if (!key && !hits.some(h=>technicalMatch(subject,h.title,h.text))) {
-            requests++;
-            hits = await search(subject+' computing',signal,key,enrich(subject,true));
-          }
           hits = hits.filter(h => technicalMatch(subject, h.title, h.text))
             .sort((a,b) => Number(topic(b.title) === topic(plan.queries[0])) - Number(topic(a.title) === topic(plan.queries[0]))).slice(0,1);
+          if (!key && !hits.length) {
+            requests++;
+            hits = (await technicalDefinitions(subject,signal)).slice(0,1);
+          }
         }
       }
     }
@@ -374,7 +399,7 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
     if (!key && presentation && lead && /^(?:what is|define) (?:an? )?[\w -]+[?.!]*$/i.test(call.query) &&
         !/\b(and|why|how|or|latest|current|today)\b/i.test(call.query) &&
         (plan.subject || topic(hits[lead.source].title) === topic(call.query.replace(/^(what is|define) /i,''))) &&
-        /\b(?:is|refers to|means)\b/i.test(lead.text) && !/\b(?:except|unless|however|formerly|may refer)\b/i.test(hits[lead.source].text)) {
+        /\b(?:is|refers to|means|represents|symbolizes)\b/i.test(lead.text) && !/\b(?:except|unless|however|formerly|may refer)\b/i.test(hits[lead.source].text)) {
       const {title,url} = hits[lead.source];
       tool.links = [{title,url}];
       tool.status = 'found';
