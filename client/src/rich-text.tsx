@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useMemo } from 'react';
 import Markdown from 'react-markdown';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import { CopyButton } from './answer-actions';
 import { hasRunbookTaskMarker } from './runbook-format';
@@ -153,7 +155,29 @@ const answerComponents: Components = {
 // from the server are linked in the source row outside the Markdown.
 const publicComponents: Components = { ...answerComponents, a: ({ children }) => <>{children}</> };
 
+// Reuse parsed nodes, including verified citation links. Never rewrite a number,
+ // mutate stored Markdown or request a second model response to change the layout.
+function outline() {
+  return (tree: Root) => {
+    const blocks: RootContent[] = [];
+    for (let i = 0; i < tree.children.length;) {
+      const first = tree.children[i];
+      if (first.type !== 'paragraph') { blocks.push(first); i++; continue; }
+      const start = i++;
+      while (tree.children[i]?.type === 'paragraph') i++;
+      if (i - start === 1) { blocks.push(first); continue; }
+      blocks.push({ type: 'list', ordered: false, spread: true,
+        children: tree.children.slice(start, i).filter(p => p.type === 'paragraph').map(p => ({ type: 'listItem', children: [p] })) });
+    }
+    if (blocks.length && !blocks.some(item => item.type === 'heading')) {
+      blocks.unshift({type: 'heading', depth: 2, children: [{type: 'text', value: 'Answer'}]});
+    }
+    tree.children = blocks;
+  };
+}
+
 interface RichTextProps {
+  structured?: boolean;
   text: string;
   sources?: Evidence[];
   citations?: Citation[];
@@ -162,17 +186,20 @@ interface RichTextProps {
   onToggleTask?: (line: number, checked: boolean) => void;
 }
 
-export function RichText({ text, sources, citations, select, variant = 'answer', onToggleTask }: RichTextProps) {
+export function RichText({ structured, text, sources, citations, select, variant = 'answer', onToggleTask }: RichTextProps) {
   // A draft preview uses original line numbers so checkbox edits target the right task.
   const activeCitations = select ? citations : undefined;
   const prepared = useMemo(() => prepareCitationText(text, activeCitations), [text, activeCitations]);
   const markdown = variant === 'document' || variant === 'tool' ? text : restoreLegacyFormatting(prepared.text);
   const editor = variant === 'document' && onToggleTask ? { lines: text.split(/\r\n?|\n/), toggle: onToggleTask } : undefined;
-  return <div className={`rich-text rich-text--${variant}`}>
+  return <div data-structured={structured} className={`rich-text rich-text--${variant}`}>
     <Citations.Provider value={{ sources, citations, select }}>
       <TaskEditor.Provider value={editor}>
         <Markdown skipHtml components={variant === 'answer' ? answerComponents : variant === 'tool' ? publicComponents : components}
-          remarkPlugins={select ? [remarkGfm, () => markCitations(new Set(sources?.map(source => source.id)), prepared.markers)] : [remarkGfm]}>
+          rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 200, maxSize: 10, output: 'mathml' }]]}
+          remarkPlugins={[remarkGfm, [remarkMath, {singleDollarTextMath: false}],
+            ...(select ? [() => markCitations(new Set(sources?.map(source => source.id)), prepared.markers)] : []),
+            ...(structured ? [outline] : [])]}>
           {markdown}
         </Markdown>
       </TaskEditor.Provider>

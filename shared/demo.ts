@@ -7,8 +7,8 @@ export const demoQuestions = [
     'Compare the Fern database connection pool size with the Pine database connection pool size.',
     'What is the Pine database connection pool size?',
   ] },
-  { mode: 'location', question: 'What is the time difference between Tokyo and New Delhi?' },
-  { mode: 'web', question: 'What is a reverse proxy?' },
-  { mode: 'auto', question: 'Who owns Harbor east?; web: What is a deployment?' },
+  { mode: 'private', question: 'Who owns Harbor west?' },
+  { mode: 'private', question: 'What is the Pine database connection pool size?' },
+  { mode: 'private', question: 'Who owns Harbor east?' },
   { mode: 'private', question: 'Is it broken?' },
 ] as const;

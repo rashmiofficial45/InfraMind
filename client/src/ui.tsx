@@ -32,7 +32,7 @@ export function SourceList({ sources, onSelect }: { sources: Evidence[]; onSelec
   return <div className="source-list">{sources.map(source =>
     <button key={source.id} type="button" className="source-row" onClick={() => onSelect(source)}>
       <span className="source-index">{source.id}</span><span><strong>{source.title}</strong>
-      <small>{source.kind === 'document' ? `Runbook${source.page ? ` · page ${source.page}` : ''} · chunk ${source.part}`
+      <small>{source.kind === 'document' ? `Document${source.section ? ` · ${source.section}` : ''}${source.page ? ` · page ${source.page}` : ''} · chunk ${source.part}`
         : 'Resolved incident'}</small></span><ChevronRight size={15} />
     </button>,
   )}</div>;
@@ -64,7 +64,7 @@ export function EvidencePanel({ source, sources, select }:
     action={source ? <Button aria-label="Close source" variant="ghost" size="icon" onClick={() => { closing.current = true; select(null); }}><X /></Button> : <FileText className="muted" size={18} />}>
     {source ? <div className="evidence-text" tabIndex={-1} ref={detail} data-passage-id={source.passageId}>
       <span className="kicker">{source.kind === 'document'
-        ? `Source ${source.id}${source.page ? ` · Page ${source.page}` : ''} · Chunk ${source.part}`
+        ? `Source ${source.id}${source.page ? ` · Page ${source.page}` : ''} · ${source.section ? source.section + ' · ' : ''}Chunk ${source.part}`
         : `Source ${source.id} · Historical incident`}</span>
       <h3>{source.title}</h3>
       {ranges.length ? <>

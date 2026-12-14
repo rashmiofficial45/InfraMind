@@ -51,7 +51,6 @@ export function ExploreDemo() {
     </select>
     {'history' in item && <p>Earlier questions · {item.history.join(' ')}</p>}
     <p>{item.question}</p>
-    {item.mode !== 'private' && <p>This example sends the preset public query or city names to an external provider.</p>}
     <button disabled={busy} onClick={run}>Run question</button>
     <button onClick={reset}>{busy ? 'Cancel' : 'Reset'}</button>
     <p role="status">{message}</p>
@@ -59,9 +58,8 @@ export function ExploreDemo() {
       <strong>{turn.state}</strong>
       <RichText text={turn.answer} citations={turn.citations} sources={turn.sources} select={inspect}/>
       {source && <blockquote><strong>{source.title}{source.page && ' · page ' + source.page}</strong><p>{source.text}</p></blockquote>}
-      {turn.tool?.links.map(link => <p key={link.url}><a href={link.url} rel="noopener noreferrer" target="_blank">{link.title} ↗</a></p>)}
       {turn.execution && <details><summary>Execution details</summary>
-        <p>{turn.execution.elapsedMs} ms · {turn.execution.evidenceCount} candidates · {turn.execution.toolCalls} public requests</p>
+        <p>{turn.execution.elapsedMs} ms · {turn.execution.evidenceCount} candidates</p>
         {turn.execution.stages.map((stage,i) => <p key={i}>{stage.name} · {stage.elapsedMs} ms</p>)}
       </details>}
     </article>}

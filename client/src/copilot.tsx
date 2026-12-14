@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent, ReactNode } from 'react';
 import { ArrowUp, CircleHelp, ListTree, Cpu, Database, ExternalLink, FileText, Globe, MapPin, Pencil, ShieldCheck, Sparkles, Square, SquarePen } from 'lucide-react';
 import type { Citation, Conversation, Evidence, Health, Incident, SpaceRecord, Turn } from '../../shared/contracts';
-import { mixedLookup, publicLookup, type LookupMode, type ToolResult } from '../../shared/lookup';
+import type { ToolResult } from '../../shared/lookup';
 import { api, streamChat } from './api';
 import { EvidencePanel, Notice, describeError } from './ui';
 import type { SelectedEvidence } from './ui';
 import { Button } from './ui/button';
 import { ChatHistory } from './chat-history';
-import { styleGroups, styleNames, type AnswerStyle } from '../../shared/answer-style';
 import { answerMarkdown, CopyButton } from './answer-actions';
 import { RichText } from './rich-text';
 
@@ -50,18 +49,24 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
     renderWorkspace: (navigation: (close: () => void) => ReactNode, chat: ReactNode, header: ReactNode, tools: ReactNode) => ReactNode }) {
   const [revision, setRevision] = useState(0);
   const [title, setTitle] = useState('');
-  const [style, setStyle] = useState<AnswerStyle>('auto');
+  const [files,setFiles]=useState<{_id:string;title:string}[]>([]);
+  const [fileId,setFileId]=useState('');
+  useEffect(()=>{
+    setFiles([]);setFileId('');
+    if(!space || !active)return;
+    const controller=new AbortController();
+    api<typeof files>('/spaces/'+space._id+'/files',{signal:controller.signal})
+      .then(rows=>{if(!controller.signal.aborted)setFiles(rows)})
+      .catch(e=>{if(!controller.signal.aborted)setError(describeError(e))});
+    return ()=>controller.abort();
+  },[space?._id,active]);
+  const [structured, setStructured] = useState(false);
   const [showSources, setShowSources] = useState(true);
   const savedDrafts = useRef(new Map<string, string>());
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [id, setId] = useState<string>();
   const [question, setQuestion] = useState(initialQuestion);
-  const [mode, setMode] = useState<LookupMode>('private');
-  const mixed = mixedLookup(question, mode);
-  const preview = mixed ? mixed.external : publicLookup(question, mode);
-  const direct = mode === 'web' || mode === 'location';
-  const searchProvider = health?.searchProvider ?? 'Wikipedia';
   const [incident, setIncident] = useState<Incident | null>(null);
   const [source, setSource] = useState<SelectedEvidence | null>(null);
   const [evidenceTurn, setEvidenceTurn] = useState<number>();
@@ -81,9 +86,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
   }
 
   function newChat() {
-    setMode('private');
     setTitle('');
-    setStyle('auto');
     setShowSources(true);
     if (active) window.scrollTo(0, 0);
     setId(undefined);
@@ -121,10 +124,6 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
 
   async function send(text: string) {
     if (!text.trim() || abort.current || loadingHistory) return;
-    if (direct && !publicLookup(text, mode)) {
-      setError('Use a short public question or place name without private information.');
-      return;
-    }
     const controller = new AbortController();
     abort.current = controller;
     setError('');
@@ -138,7 +137,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
     let pending: Draft = { question: text, answer: '', sources: [] };
     setDraft(pending);
     try {
-      await streamChat({ question: text, mode, style, conversationId: id, spaceId: space?._id, incidentId: incident?._id }, controller.signal, event => {
+      await streamChat({ question: text, fileId: space && fileId || undefined, mode: 'private', style: 'auto', conversationId: id, spaceId: space?._id, incidentId: incident?._id }, controller.signal, event => {
         if (event.type === 'tool') pending = { ...pending, sources: [], looking:
           (event.kind === 'location' ? 'Looking up a place with ' : 'Searching ') + event.provider + '…' };
         if (event.type === 'progress' && !pending.answer) pending = { ...pending, looking: event.message };
@@ -167,7 +166,6 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
       if (controller.signal.aborted) setNotice('Generation stopped.');
       else setError(describeError(error));
     } finally {
-      setMode('private');
       setDraft(null);
       abort.current = null;
     }
@@ -262,9 +260,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
         {welcome && <div className="chat-welcome">
           <div className="chat-landscape" aria-hidden="true"><span /></div>
           <h2>{space ? 'Ask about your files' : 'What are you investigating?'}</h2>
-          <p>{mode === 'location' ? 'Enter a city or town to see its coordinates, time zone and map.' :
-            mode === 'web' ? 'Look up a public topic using ' + searchProvider + '.' :
-            space ? 'Search the files in ' + space.name + '.' : visitor ? 'Ask about a sample incident or choose an online tool.' : 'Search your runbooks and resolved incidents.'}</p>
+          <p>{space ? `Answers use only the files in ${space.name}.` : visitor ? "Explore a sample runbook or incident." : "Search your runbooks and resolved incidents."}</p>
         </div>}
         {[...turns, ...(draft ? [draft] : [])].map((turn, i, all) =>
           <article className="turn" key={i}>
@@ -279,7 +275,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
             <div className="assistant-label"><Sparkles size={16} /> InfraMind</div>
             <div className="message-answer">{turn.tool && !turn.sources.length ? <ToolAnswer tool={turn.tool} answer={turn.answer}/> :
               'looking' in turn && turn.looking ? <span className="lookup-label" role="status"><Globe/>{turn.looking}</span> :
-              <RichText text={turn.answer || 'Retrieving evidence…'} sources={turn.sources}
+              <RichText structured={structured && !!turn.sources.length} text={turn.answer || 'Retrieving evidence…'} sources={turn.sources}
               citations={turn.citations} select={(item, citation) => {
                 setEvidenceTurn(i < all.length - 1 ? i : undefined);
                 select(item, citation);
@@ -292,7 +288,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
                 <dt>Time to answer text</dt><dd>{(turn.execution.firstTextMs / 1000).toFixed(2)} s</dd>
                 <dt>Time through answer delivery</dt><dd>{(turn.execution.elapsedMs / 1000).toFixed(2)} s</dd>
                 <dt>Evidence candidates</dt><dd>{turn.execution.evidenceCount}</dd>
-                <dt>Public lookups</dt><dd>{turn.execution.toolCalls}</dd>
+
                 {turn.execution.coveredParts !== undefined && <><dt>Requirements covered</dt>
                   <dd>{turn.execution.coveredParts} of {turn.execution.requestedParts}</dd></>}
                 {turn.execution.model && <><dt>Model</dt><dd>{turn.execution.model}</dd></>}
@@ -304,12 +300,6 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
             </details>}
             {'state' in turn && <div className="turn-actions">
               <CopyButton kind="answer" text={answerMarkdown(turn)}/>
-              {turn.state === 'abstained' && !turn.tool && !incident && publicLookup(turn.question, 'auto') &&
-                <Button variant="ghost" size="sm" disabled={historyDisabled || !!question} onClick={() => {
-                  setMode(publicLookup(turn.question, 'auto')!.kind);
-                  setQuestion(turn.question);
-                  composer.current?.focus();
-                }}><Globe/>Try online</Button>}
               {turn.sources.length > 0 && <Button variant="ghost" size="sm"
                 onClick={() => { setEvidenceTurn(i < all.length - 1 ? i : undefined); select(null); revealSources(); }}>
                 <FileText />{turn.sources.length} {turn.sources.length === 1 ? 'source' : 'sources'}
@@ -325,7 +315,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
         {incident && <div className="incident-context"><CircleHelp size={16} /><span>{incident.title}</span>
           <Button size="sm" variant="ghost" onClick={() => setIncident(null)}>Remove</Button></div>}
         <form className="composer" onSubmit={submit}>
-          <textarea ref={composer} aria-label="Your question" placeholder={mode === 'location' ? 'Enter a place, e.g. Bhubaneswar, India' : mode === 'web' ? 'Search a public topic…' : space ? "Ask a question about these files…" : "Ask about an incident or runbook…"} value={question} disabled={loadingHistory}
+          <textarea ref={composer} aria-label="Your question" placeholder={space ? "Ask about your files…" : "Ask your workspace…"} value={question} disabled={loadingHistory}
             maxLength={2000} rows={2} onChange={event => setQuestion(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !draft) {
@@ -336,39 +326,19 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
           {draft ? <Button key="stop" type="button" variant="outline" onClick={stop} aria-label="Stop generation"><Square /> Stop</Button>
             : <Button key="send" size="icon" type="submit" aria-label="Send question" disabled={!question.trim() || loadingHistory}><ArrowUp /></Button>}
           <div className="composer-model">
-            {!incident && <label className="lookup-choice">
-              {mode === 'private' ? <ShieldCheck/> : mode === 'location' ? <MapPin/> : <Globe/>}
-              <select aria-label="Answer source" disabled={!!draft || loadingHistory} value={mode} onChange={event => {
-                setMode(event.target.value as LookupMode);
-                setError('');
-              }}>
-                <option value="private">{space ? 'Files only' : 'Workspace only'}</option>
-                <option value="auto">Auto · online fallback</option>
-                <option value="web">Web search</option>
-                <option value="location">Location</option>
-              </select>
-            </label>}
-            <label className="lookup-choice style-choice">
-              <ListTree/>
-              <select aria-label="Answer style" title="Answer style" disabled={!!draft || loadingHistory}
-                value={style} onChange={event => setStyle(event.target.value as AnswerStyle)}>
-                {styleGroups.map(group => <optgroup key={group.name} label={group.name}>
-                  {group.options.map(value => <option key={value} value={value}>{styleNames[value]}</option>)}
-                </optgroup>)}
-              </select>
-            </label>
+            <div role="group" aria-label="Answer format" className="answer-modes">
+              <button type="button" aria-pressed={!structured} onClick={() => setStructured(false)}>Standard</button>
+              <button type="button" aria-pressed={structured} onClick={() => setStructured(true)}><ListTree size={15}/>Structured</button>
+            </div>
+            {space && files.length>0 && <select className="file-scope" aria-label="Search files" value={fileId}
+              disabled={!!draft || loadingHistory} onChange={e=>setFileId(e.target.value)}>
+              <option value="">All files</option>
+              {files.map(file=><option key={file._id} value={file._id}>{file.title}</option>)}
+            </select>}
             <span className="model-name">{health?.model ?? 'Checking model'}</span>
           </div>
         </form>
-        {mode !== 'private' && !draft && <p className="online-note">
-          {mixed ? preview ? <>Public lookup will send only “{preview.query}” to {preview.kind === 'web' ? searchProvider : 'Open-Meteo'}.</> : 'Remove sensitive details from the public clause.' :
-          question.trim() && !preview ? (direct ? 'Use a short public query without private details.' : 'This question will stay private.') :
-            <>{mode === 'auto' ? 'If local sources are insufficient, ' : 'For this turn, '}
-              {preview?.kind === 'location' || mode === 'location' ? 'Open-Meteo receives the place name.' :
-                mode === 'auto' && /;\s*(?:web|location):/i.test(question) ? ' Only the explicit public clause is sent online. ' : mode === 'auto' && !preview ? 'the question may go to ' + searchProvider + ' or the place to Open-Meteo.' :
-                searchProvider + ' receives this question.'} Keep private details out.</>}
-        </p>}
-        {welcome && !space && mode === 'private' ? <div className="suggestions">{(visitor ? [...demoPrompts, ...prompts] : prompts).map(({ text, question: prompt, icon: Icon }) =>
+        {welcome && !space ? <div className="suggestions">{(visitor ? [...demoPrompts, ...prompts] : prompts).map(({ text, question: prompt, icon: Icon }) =>
           <button type="button" key={text} onClick={() => void send(prompt)}
             disabled={Boolean(incident) || loadingHistory || Boolean(question.trim())}>
             <Icon size={15} /><span>{text}</span></button>)}</div>

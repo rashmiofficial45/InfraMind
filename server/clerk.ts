@@ -51,6 +51,7 @@ export const visitorBoundary: RequestHandler = (req, _res, next) => {
   const path = req.path;
   const files = /^\/spaces\/[a-f0-9]{24}\/files$/i.test(path);
   if ((['GET', 'POST'].includes(req.method) && (path === '/spaces' || files))
+    || (req.method === 'GET' && /^\/spaces\/[a-f0-9]{24}\/files\/progress$/i.test(path))
     || (['PATCH', 'DELETE'].includes(req.method) && /^\/spaces\/[a-f0-9]{24}$/i.test(path))
     || (req.method === 'DELETE' && /^\/spaces\/[a-f0-9]{24}\/files\/[a-f0-9]{24}$/i.test(path))
     || (req.method === 'POST' && /^\/spaces\/[a-f0-9]{24}\/files\/[a-f0-9]{24}\/reindex$/i.test(path))

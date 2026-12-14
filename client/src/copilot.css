@@ -273,3 +273,22 @@
 .execution-details dd { margin: 0; font-variant-numeric: tabular-nums; }
 .execution-details ol, .execution-details ul { padding-inline-start: 1.25rem; }
 .execution-details li span { font-variant-numeric: tabular-nums; }
+
+.composer .composer-model { flex-wrap: wrap; min-width: 0; }
+.answer-modes {
+  display: inline-flex; padding: 3px; gap: 2px; border-radius: 16px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.answer-modes button {
+  color: inherit; font: inherit; cursor: pointer; display: inline-flex; align-items: center;
+  min-height: 34px; border: 1px solid transparent; padding: 0 10px; gap: 5px; border-radius: 13px; background: none;
+}
+.answer-modes button[aria-pressed=true] {
+  color: var(--accent); background: var(--canvas); border-color: color-mix(in srgb, currentColor 20%, transparent);
+  box-shadow: 0 1px 4px #0001;
+}
+.answer-modes button:focus-visible { outline: 2px solid var(--accent); }
+.rich-text .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: .35em 0; }
+.rich-text[data-structured=true] > :is(h2,h3) { margin-block: 1em .5em; }
+.rich-text[data-structured=true] li + li { margin-top: .5em; }
+.file-scope { max-width: min(100%, 14rem); color: inherit; background: var(--canvas); border: 1px solid var(--border); border-radius: 12px; padding: 7px; font: inherit; }

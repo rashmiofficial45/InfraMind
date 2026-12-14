@@ -41,7 +41,18 @@ function FileQueue({ path, offline, ready }: { path: string; offline: boolean; r
         body.append('file', file);
         try {
           update('Indexing…');
-          const send = () => api<FileRecord>(path, { method: 'POST', body, signal });
+          const send = async () => {
+            const poll=new AbortController();
+            const timer=window.setInterval(()=>{
+              api<{title:string;parts:number;indexedParts?:number}[]>(path+'/progress',{signal:poll.signal})
+                .then(jobs=>{
+                  const job=jobs.find(j=>j.title===file.name.slice(0,160));
+                  if(!poll.signal.aborted && job) update(`Indexing · ${job.indexedParts??0} / ${job.parts} passages`);
+                }).catch(()=>{}); // progress is optional, the upload reports failures
+            },3000);
+            try{return await api<FileRecord>(path, {method:'POST',body,signal});}
+            finally{window.clearInterval(timer);poll.abort();}
+          };
           const record = await send().catch(async error => {
             if (!(error instanceof ApiError) || error.status !== 429 || !error.retryAfter) throw error;
             const delay = error.retryAfter * 1000;
@@ -54,7 +65,7 @@ function FileQueue({ path, offline, ready }: { path: string; offline: boolean; r
             return send();
           });
           if (signal.aborted) break;
-          update(record.alreadyIndexed ? 'Already indexed as ' + record.title : 'Indexed');
+          update(record.alreadyIndexed ? 'Already indexed as ' + record.title : record.unindexedPages?.length ? 'Partial · check unreadable pages' : 'Indexed');
           ready(record);
         } catch (error) {
           if (signal.aborted) break;
@@ -77,7 +88,7 @@ function FileQueue({ path, offline, ready }: { path: string; offline: boolean; r
       onDrop={event => { event.preventDefault(); setOver(false); void upload([...event.dataTransfer.files]); }}>
       <div className="space-upload-icon"><CloudUpload size={23}/></div>
       <div><strong>{busy ? 'Keep this space open while indexing' : 'Drop files here'}</strong>
-        <p>PDF, MD, TXT, CSV, LOG or JSON · 5 MB per file</p></div>
+        <p>PDF, MD, TXT, CSV, LOG or JSON · 5 MB per file · up to 250 PDF pages</p></div>
       <input ref={picker} hidden multiple type="file" aria-label="Choose files to index" accept={accepted}
         onChange={event => { void upload(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
       {busy ? <Button variant="outline" onClick={() => running.current?.abort()}>Stop uploads</Button>
@@ -101,7 +112,7 @@ function Passage({ source, query }: { source: Evidence; query: string }) {
   const parts = terms.length ? source.text.split(new RegExp('(' + terms.join('|') + ')', 'giu')) : [source.text];
   return <details className="space-hit" open>
     <summary><FileText size={17}/><strong>{source.title}</strong>
-      <small>{source.page ? 'Page ' + source.page + ' · ' : ''}Passage {source.part}</small><ChevronDown size={16}/></summary>
+      <small>{source.page ? 'Page ' + source.page + ' · ' : ''}{source.section && source.section + ' · '}Passage {source.part}</small><ChevronDown size={16}/></summary>
     <p>{parts.map((part, i) => i % 2 ? <mark key={i}>{part}</mark> : part)}</p>
   </details>;
 }

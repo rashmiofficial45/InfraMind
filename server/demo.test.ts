@@ -15,29 +15,19 @@ test('guest demo streams preset requests only and never persists turns', { skip:
   t.after(async () => { await mongoose.connection.dropDatabase(); await mongoose.disconnect(); });
   const config = readConfig({});
   const real = globalThis.fetch;
-  let offline = false;
-  let embeddingOffline = false;
   const queries: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).startsWith(config.ollama)) {
       if (String(url).endsWith('/api/embed')) {
-        if (embeddingOffline) throw new Error('Embedding service offline');
+
         return Response.json({ embeddings: JSON.parse(String(init?.body)).input.map(() => [1, 0]) });
       }
       return new Response(JSON.stringify({ message: { content: '{"lines":[1]}' }, done: true }) + '\n');
     }
     const target = new URL(String(url));
     if (target.hostname === '127.0.0.1') return real(url, init);
-    if (offline) throw new Error('Provider offline');
-    if (target.hostname === 'geocoding-api.open-meteo.com') {
-      const name = target.searchParams.get('name');
-      return Response.json({ results: [{ name, latitude: 30, longitude: 80, timezone: name === 'Tokyo' ? 'Asia/Tokyo' : 'Asia/Kolkata' }] });
-    }
-    assert.equal(target.hostname, 'en.wikipedia.org');
-    const term = target.searchParams.get('gsrsearch')!;
-    queries.push(term);
-    return Response.json({ batchcomplete: true, query: { pages: [{ pageid: 7, index: 1, title: term,
-      extract: term + ' is a synthetic example for provider verification.' }] } });
+    queries.push(target.hostname);
+    throw new Error('Unexpected network request in document demo');
   });
   for (let round = 0; round < 5; round++) {
     const server = createApp(config).listen(0, '127.0.0.1');
@@ -74,19 +64,11 @@ test('guest demo streams preset requests only and never persists turns', { skip:
         if (index === 0) assert.equal(done.sources[0].page, 2);
         if (index === 2) assert.match(done.answer, /15 minutes/);
         if (index === 4) assert.match(done.answer, /18/);
-        if (index === 7) assert.ok(done.citations.length && done.tool.links.length);
+        assert.equal(done.tool,undefined);
+        if(index!==8)assert.ok(done.citations.length);
       }
-      offline = true;
-      const partial = await run(7);
-      assert.equal(partial.state, 'partial');
-      assert.ok(partial.citations.length);
-      offline = false;
-      embeddingOffline = true;
-      const publicOnly = await run(7);
-      assert.equal(publicOnly.state, 'partial');
-      assert.match(publicOnly.answer, /Document processing is temporarily unavailable/);
-      assert.ok(publicOnly.tool.links.length && !publicOnly.citations.length);
-      embeddingOffline = false;
+      await run(7);
+      await run(6);
       await Promise.all([run(8), run(3)]);
       const busy = t.mock.method(Ollama.prototype, 'exclusive', () => { throw Error('No available model slot'); });
       try {
@@ -98,6 +80,5 @@ test('guest demo streams preset requests only and never persists turns', { skip:
       assert.equal(await Conversation.countDocuments(), 0);
     } finally { server.close(); }
   }
-  assert.equal(queries.length, 15);
-  assert.ok(queries.every(query => !/harbor|cedar/i.test(query)));
+  assert.deepEqual(queries,[]);
 });

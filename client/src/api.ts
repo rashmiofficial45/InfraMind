@@ -63,7 +63,7 @@ type ChatEvent =
   | { type: 'error'; error: string };
 
 export async function streamChat(
-  input: { question: string; mode?: LookupMode; style?: AnswerStyle; conversationId?: string; spaceId?: string; incidentId?: string },
+  input: { question: string; fileId?: string; mode?: LookupMode; style?: AnswerStyle; conversationId?: string; spaceId?: string; incidentId?: string },
   signal: AbortSignal, onEvent: (event: ChatEvent) => void, demoIndex?: number,
 ) {
   const response = demoIndex === undefined ? await fetchApi('/chat', { ...json(input), signal })
