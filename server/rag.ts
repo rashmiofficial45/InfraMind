@@ -186,16 +186,14 @@ export function measuredCosine(a: number[], b: number[], x: number) {
 }
 
 const stopWords = new Set('a an the of for in to on is are do does should could would how when what where with this that my i me can and or using about check help suggest safe troubleshooting steps incident document'.split(' '));
-const words = (text: string) => new Set(
-  (text.toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) || []).filter(word => !stopWords.has(word)),
-);
+const tokens = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) ?? [];
 // Calibrated on the bundled synthetic runbooks for Qwen3 Embedding 0.6B.
 export const defaultRelevance = { semanticFloor: 0.5, keywordFloor: 0.3, lexicalRerank: 0 };
 
 export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding' | 'similarity'>>(
   query: string, vector: number[], chunks: T[], limit = 4, strategy: Strategy = 'hybrid', relevance = defaultRelevance,
 ) {
-  const queryTerms = [...words(query)];
+  const queryTerms = [...new Set(tokens(query).filter(word => !stopWords.has(word)))];
   // An active-voice question can have no literal verb overlap with its
   // passive answer. Require a complete statement about the named subject
   // before allowing the ownership paraphrase through the lexical floor.
@@ -205,9 +203,15 @@ export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding' | 's
     : undefined;
   const results = [];
   for (const chunk of chunks) {
-    const terms = words(chunk.text + ' ' + chunk.title);
+    // Only query terms can match. Avoid building a passage-wide set for short queries.
+    const terms = tokens(chunk.text + ' ' + chunk.title);
     let matchedTerms = 0;
-    for (const term of queryTerms) if (terms.has(term)) matchedTerms++;
+    if (queryTerms.length <= 8) {
+      for (const term of queryTerms) if (terms.includes(term)) matchedTerms++;
+    } else {
+      const unique = new Set(terms);
+      for (const term of queryTerms) if (unique.has(term)) matchedTerms++;
+    }
     const directOwner = owns?.test(chunk.text);
     const keyword = directOwner ? 1 : matchedTerms / Math.max(queryTerms.length, 1);
     const keywordMatch = keyword >= relevance.keywordFloor && (directOwner || matchedTerms >= Math.min(queryTerms.length, 2));

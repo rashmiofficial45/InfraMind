@@ -87,3 +87,12 @@ test('a named owner can be stated in passive voice in two different registers',a
   assert.equal(result.state,'answered');
   assert.equal(result.citations?.length,2);
 });
+
+test('short and long keyword queries count each exact non-stopword once', () => {
+  const passage = { title: 'Archive', text: 'archive archive restore backups cache quota disk volume' };
+  for (const length of [8, 9]) {
+    const terms = 'archive restore backups cache quota disk volume backup index'.split(' ').slice(0, length);
+    const [hit] = rank('How do I restore ' + terms.join(' '), [], [passage], 1, 'keyword');
+    assert.equal(hit.keyword, 7 / length);
+  }
+});

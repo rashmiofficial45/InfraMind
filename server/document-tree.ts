@@ -101,8 +101,10 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
     /\b(how|steps|procedure|explain|summarize)\b/i.test(query)
       ? 0.08
       : 0;
-  const weights = new Map(rows.map(row => [row, weight(row) + neighbor(row)]));
-  const sorted = rows.sort((a, b) => weights.get(b)! - weights.get(a)!);
+  const sorted = rows
+    .map(row => ({ row, score: weight(row) + neighbor(row) }))
+    .sort((a, b) => b.score - a.score)
+    .map(entry => entry.row);
   const chosen: typeof rows = [];
   const seen = new Set<string>();
   const compare = /\b(compare|contrast|conflict|contradict|both|versions|documents|files)\b/i.test(query);
