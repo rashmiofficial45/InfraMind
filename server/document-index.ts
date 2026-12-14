@@ -6,7 +6,7 @@ import { pageStream } from './pdf-layout.js';
 import { pdfOcr } from './pdf-ocr.js';
 import { structurePages, type IndexedBlock } from './document-tree.js';
 
-export const currentIndexVersion = 3;
+export const currentIndexVersion = 4;
 
 export interface DocumentSource {
   kind: 'text' | 'pdf';

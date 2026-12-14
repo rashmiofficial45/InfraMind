@@ -73,7 +73,17 @@ function splitRunbookBlock(text: string, block: RunbookBlock): RunbookSpan[] {
 
   if (node.type === 'table') {
     const rows = runbookTableRows(text, node);
-    const header = rows.length ? text.slice(start, rows[0].start) : '';
+    let header = rows.length ? text.slice(start, rows[0].start) : '';
+    // Keep a contiguous, page-local reporting basis with split period grids.
+    // Never carry scale across another table or invent a unit.
+    if (/\b(?:months|year) ended\b/i.test(header)) {
+      const caption = text.slice(0, start);
+      if (caption.length <= 350 && !caption.includes('|') &&
+          /^\(?in (?:thousands|millions|billions)\b/im.test(caption) &&
+          rows.every(row => fitsPassage(caption + header + text.slice(row.start, row.end)))) {
+        header = caption + header;
+      }
+    }
     if (header && rows.every(row => fitsPassage(header + text.slice(row.start, row.end)))) {
       const tables: RunbookSpan[] = [];
       let rowStart = rows[0].start;
@@ -108,6 +118,8 @@ function splitRunbookBlock(text: string, block: RunbookBlock): RunbookSpan[] {
 
 export function chunkRunbook(input: string) {
   const text = input.replace(/\r\n?/g, '\n');
+  // Plain paragraphs with no Markdown syntax follow the same chunkText path.
+  if (/^[\p{L}\p{N}][\p{L}\p{N} ,.!?;’'()]*$/u.test(text) && !/^\d+[.)] /.test(text)) return chunkText(text);
   const blocks = runbookBlocks(text);
   if (blocks.length === 1 && blocks[0].node.type === 'paragraph'
     && blocks[0].node.children.every(node => node.type === 'text') && !text.trim().includes('\n')) {
@@ -153,12 +165,21 @@ export function validVector(value: unknown, dimensions?: number): value is numbe
 
 export function cosine(a: number[], b: number[]) {
   if (!validVector(a) || !validVector(b, a.length)) return -1;
+  return measuredCosine(a, b, squaredNorm(a));
+}
+
+export function squaredNorm(vector: number[]) {
+  let sum = 0;
+  for (const component of vector) sum += component * component;
+  return sum;
+}
+
+// Call only after validating both arrays and matching dimensions.
+export function measuredCosine(a: number[], b: number[], x: number) {
   let dot = 0;
-  let x = 0;
   let y = 0;
   for (let i = 0; i < a.length; i++) {
     dot += a[i] * b[i];
-    x += a[i] ** 2;
     y += b[i] ** 2;
   }
   return Math.max(-1, Math.min(1, dot / Math.sqrt(x * y)));
@@ -170,12 +191,11 @@ const words = (text: string) => new Set(
 );
 // Calibrated on the bundled synthetic runbooks for Qwen3 Embedding 0.6B.
 export const defaultRelevance = { semanticFloor: 0.5, keywordFloor: 0.3, lexicalRerank: 0 };
-export type Relevance = typeof defaultRelevance;
 
 export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding' | 'similarity'>>(
   query: string, vector: number[], chunks: T[], limit = 4, strategy: Strategy = 'hybrid', relevance = defaultRelevance,
 ) {
-  const queryTerms = words(query);
+  const queryTerms = [...words(query)];
   // An active-voice question can have no literal verb overlap with its
   // passive answer. Require a complete statement about the named subject
   // before allowing the ownership paraphrase through the lexical floor.
@@ -186,10 +206,11 @@ export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding' | 's
   const results = [];
   for (const chunk of chunks) {
     const terms = words(chunk.text + ' ' + chunk.title);
-    const matchedTerms = [...queryTerms].filter(term => terms.has(term)).length;
+    let matchedTerms = 0;
+    for (const term of queryTerms) if (terms.has(term)) matchedTerms++;
     const directOwner = owns?.test(chunk.text);
-    const keyword = directOwner ? 1 : matchedTerms / Math.max(queryTerms.size, 1);
-    const keywordMatch = keyword >= relevance.keywordFloor && (directOwner || matchedTerms >= Math.min(queryTerms.size, 2));
+    const keyword = directOwner ? 1 : matchedTerms / Math.max(queryTerms.length, 1);
+    const keywordMatch = keyword >= relevance.keywordFloor && (directOwner || matchedTerms >= Math.min(queryTerms.length, 2));
     const semantic = strategy === 'keyword' ? null
       : chunk.similarity?.get(vector) ?? (validVector(chunk.embedding, vector.length) && validVector(vector) ? cosine(vector, chunk.embedding) : null);
     if (strategy !== 'keyword' && semantic === null) continue;

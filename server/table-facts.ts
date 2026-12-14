@@ -10,6 +10,12 @@ const cells = (s: string) =>
 const row = /^\s*\|.*\|\s*$/;
 type Cell = { value: number; unit: string; year: string; source: Evidence; ranges: Citation['ranges'] };
 
+const missing = {
+  text: 'I need unambiguous values with matching units for both years. Select a single file or specify the table.',
+  citations: [] as Citation[],
+  blocked: true as const,
+};
+
 // Restrict arithmetic to an explicitly named row and two unqualified year
 // columns. An em dash, a footnote, a forecast or an ambiguous unit isn't zero.
 export function periodAnswer(question: string, sources: Evidence[]) {
@@ -25,6 +31,40 @@ export function periodAnswer(question: string, sources: Evidence[]) {
     );
   if (!match || match[3] === match[4]) return;
   const [, operation, label, a, b] = match;
+  // Explicit full-year columns may coexist with interim columns.
+  // Derive both operands from the same physical row, including the
+  // statement's scale and audit qualifier in each citation.
+  if (sources.some((s) => /\|[^\n]*\b(?:months|year) ended\b/i.test(s.text))) {
+    const read = (year: string) => annualCell('What was ' + label + ' in fiscal year ' + year + '?', sources);
+    const first = read(a),
+      second = read(b);
+    if (first || second) {
+      if (
+        !first ||
+        !second ||
+        first.blocked ||
+        second.blocked ||
+        first.source.id !== second.source.id ||
+        first.citations[0].ranges.at(-1)?.start !== second.citations[0].ranges.at(-1)?.start ||
+        first.basis !== second.basis ||
+        first.scale !== second.scale ||
+        first.amount.match(/^\p{Sc}/u)?.[0] !== second.amount.match(/^\p{Sc}/u)?.[0]
+      )
+        return missing;
+      const currency = first.amount.match(/^\p{Sc}/u)?.[0];
+      const convert = (cell: typeof first, year: string): Cell => ({
+        source: cell.source,
+        year,
+        unit: cell.scale + (currency ? ' (' + currency + ')' : ''),
+        ranges: cell.citations[0].ranges,
+        value: Number(cell.amount.replace(/[\p{Sc},\s]/gu, '')),
+      });
+      const left = convert(first, a),
+        right = convert(second, b);
+      if ([left, right].some((c) => !Number.isFinite(c.value) || Math.abs(c.value) > 1e12)) return missing;
+      return calculatePeriod(operation, label, left, right, /unaudited/i.test(first.text));
+    }
+  }
   const facts: Cell[] = [];
   let uncertain = false;
   for (const source of sources) {
@@ -85,11 +125,6 @@ export function periodAnswer(question: string, sources: Evidence[]) {
   if (!facts.length && !uncertain) return;
   const left = facts.find((f) => f.year === a),
     right = facts.find((f) => f.year === b);
-  const missing = {
-    text: 'I need unambiguous values with matching units for both years. Select a single file or specify the table.',
-    citations: [] as Citation[],
-    blocked: true,
-  };
   if (
     uncertain ||
     !left ||
@@ -100,6 +135,10 @@ export function periodAnswer(question: string, sources: Evidence[]) {
     facts.some((f) => f.unit !== left.unit || f.value !== (f.year === a ? left : right).value)
   )
     return missing;
+  return calculatePeriod(operation, label, left, right, false);
+}
+
+function calculatePeriod(operation: string, label: string, left: Cell, right: Cell, unaudited: boolean) {
   const x = left.value,
     y = right.value,
     op = clean(operation);
@@ -138,7 +177,7 @@ export function periodAnswer(question: string, sources: Evidence[]) {
   if (!Number.isFinite(result) || Math.abs(result) > 1e12) return missing;
   const shown = Number(result.toPrecision(12));
   const citations: Citation[] = [];
-  let text = '**' + label + '**\n\n';
+  let text = '**' + label + '**' + (unaudited ? ' (unaudited)' : '') + '\n\n';
   for (const f of [left, right]) {
     const currency = /^[$€£₹]$/.test(f.unit);
     text +=
@@ -191,14 +230,28 @@ export function mappedClaims(text: string, citations: Citation[], sources: Evide
 // A grouped statement may repeat a year for an interim period and a full
 // year. Never match a year substring or infer currency from another row.
 export function annualValue(question: string, sources: Evidence[]) {
+  const result = annualCell(question, sources);
+  if (!result || result.blocked) return result;
+  const { text, citations, blocked } = result;
+  return { text, citations, blocked };
+}
+
+function annualCell(question: string, sources: Evidence[]) {
   const request =
     /^(?:how much (?:was|were)|what (?:was|were|is)) (?:the )?([\p{L} -]{3,65}?) (?:in|for) (?:the )?(?:fiscal year|FY|year)\s*((?:19|20)\d\d)[?.!]*$/iu.exec(
       question.trim(),
     );
   if (!request || new Set(sources.map((s) => s.recordId)).size !== 1) return;
-  const matches: { source: Evidence; ranges: Citation['ranges']; text: string }[] = [];
+  const matches: {
+    amount: string;
+    scale: string;
+    basis: string;
+    source: Evidence;
+    ranges: Citation['ranges'];
+    text: string;
+  }[] = [];
   const blocked = {
-    blocked: true,
+    blocked: true as const,
     text: 'I could not verify a unique annual value and reporting unit in this table.',
     citations: [],
   };
@@ -260,6 +313,9 @@ export function annualValue(question: string, sources: Evidence[]) {
           (qualifier ? ', unaudited' : '') +
           ') ';
         matches.push({
+          amount: values[col],
+          scale: unit.toLowerCase(),
+          basis: fields[col].replace(/\d{1,2},? \d{4}$/, '').toLowerCase(),
           source,
           text,
           ranges: proof.map((l) => ({ start: l.index!, end: l.index! + l[0].length })),
@@ -269,9 +325,13 @@ export function annualValue(question: string, sources: Evidence[]) {
   }
   if (!matches.length) return;
   if (matches.length !== 1) return blocked;
-  const { source, text, ranges } = matches[0];
+  const { source, text, ranges, amount, scale, basis } = matches[0];
   return {
-    blocked: false,
+    blocked: false as const,
+    amount,
+    scale,
+    basis,
+    source,
     text: text + '[' + source.id + ']',
     citations: [{ sourceId: source.id, at: text.length, ranges }],
   };

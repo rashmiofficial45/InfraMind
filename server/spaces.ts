@@ -46,8 +46,9 @@ export function spaceRoutes(ai: Ollama) {
       { $match: { spaceId: { $in: spaces.map(space => space._id) }, status: 'ready' } },
       { $group: { _id: '$spaceId', files: { $sum: 1 }, parts: { $sum: '$parts' } } },
     ]);
+    const bySpace = new Map(totals.map(item => [String(item._id), item]));
     res.json(spaces.map(space => {
-      const count = totals.find(item => space._id.equals(item._id));
+      const count = bySpace.get(String(space._id));
       return { ...space, files: count?.files ?? 0, parts: count?.parts ?? 0 };
     }));
   });

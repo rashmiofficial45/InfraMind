@@ -170,7 +170,10 @@ function periodGrid(rows: Row[], start: number) {
   const half = Math.min(...dates.slice(1).map((d, j) => d.center - dates[j].center)) / 2;
   while (i < rows.length) {
     const line = rows[i];
-    if (line.y >= rows[i - 1].y || rows[i - 1].y - line.y > first.size * 3) break;
+    // Statements often have a blank baseline before a subtotal or a new
+    // group. Keep the original column geometry and cell validation below.
+    const gap = rows[i - 1].y - line.y;
+    if (gap <= 0 || gap > first.size * (dataRows >= 2 ? 4 : 3)) break;
     const spans = [...line.spans];
     let next = i + 1;
     // Superscripts may split the label and the amounts across text rows.

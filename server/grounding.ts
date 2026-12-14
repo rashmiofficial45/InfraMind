@@ -149,6 +149,7 @@ export function validateSelection(value: string, sources: Evidence[]) {
 }
 
 function evidenceFormat(text: string): AnswerFormat {
+  if (/^[\p{L}][\p{L}\p{N} ,.?!’'-]*$/u.test(text) && !snippetLanguage(text)) return 'prose';
   const block = runbookBlocks(text).find(item => item.node.type !== 'heading')?.node;
   if (block?.type === 'table') return 'table';
   if (block?.type === 'code' || snippetLanguage(text)) return 'code block';
@@ -400,7 +401,11 @@ export function linePrompt(question: string, lines: ReturnType<typeof indexEvide
     format = requestedAnswerFormat(question.split(/\n(?:Previous topic|Incident):/)[0]),
     presentation = presentationFor(question.split(/\n(?:Previous topic|Incident):/)[0])) {
   const titles = Object.fromEntries(lines.map(line => [line.source, line.title]));
-  const evidence = lines.map(line => `${line.line} [source ${line.source}, ${line.format}]. ${JSON.stringify(line.text)}`).join('\n');
+  const evidence = lines.map((line,i) => {
+    const prior = lines[i-1];
+    const label = prior?.source===line.source && prior.format===line.format ? '' : ' [source '+line.source+', '+line.format+']';
+    return line.line + label + '. ' + JSON.stringify(line.text);
+  }).join('\n');
   return `Question: ${JSON.stringify(question)}\n${selectionGoal({ ...presentation, format })}\nSource titles: ${JSON.stringify(titles)}\nEvidence lines:\n${evidence}`;
 }
 

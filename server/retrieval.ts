@@ -6,7 +6,7 @@ import { visibleDocuments } from './knowledge.js';
 import { Chunk as TeamChunk, Document as TeamDocument, SpaceChunk, SpaceFile, Incident } from './models.js';
 import type { Ollama } from './ollama.js';
 import { hierarchy } from './document-tree.js';
-import { cosine, defaultRelevance, rank, validVector } from './rag.js';
+import { measuredCosine, squaredNorm, defaultRelevance, rank, validVector } from './rag.js';
 import type { Passage } from './rag.js';
 
 export class Retrieval {
@@ -40,13 +40,17 @@ export class Retrieval {
     if (!docs.length) return [];
     const revisions = docs.flatMap(doc => doc.activeRevision ? [doc.activeRevision] : []);
     const legacy = docs.flatMap(doc => doc.activeRevision ? [] : [doc._id]);
+    const queries = search?.vectors.map(vector => {
+      if (!validVector(vector,search.vectors[0].length)) throw new HttpError(502,'Invalid query embedding.');
+      return {vector, norm:squaredNorm(vector)};
+    });
     const chunks = Chunk.find({
       documentId: { $in: docs.map(doc => doc._id) }, ...(needsVector ? { embeddingModel: this.model } : {}),
       $or: [
         ...(revisions.length ? [{ revision: { $in: revisions } }] : []),
         ...(legacy.length ? [{ revision: null, documentId: { $in: legacy } }] : []),
       ],
-    }).select('documentId revision title part page section text' + (needsVector ? ' embedding' : '')).limit(spaceId ? 12001 : 5001).lean().cursor({batchSize:48});
+    }).select('documentId revision title part page section text' + (needsVector ? ' embedding' : '')).limit(spaceId ? 12001 : 5001).lean().cursor({batchSize:96});
     const active = new Map(docs.map(doc => [String(doc._id), doc.activeRevision ?? null]));
     const counts = new Map<string, number>();
     const passages:Passage[]=[];
@@ -63,7 +67,7 @@ export class Retrieval {
       counts.set(recordId, 1 + (counts.get(recordId) ?? 0));
       passages.push({ recordId, kind: 'document', title: chunk.title, part: chunk.part,
         text: chunk.text,
-        ...(search ? {similarity:new Map(search.vectors.map(v=>[v,cosine(v,chunk.embedding)]))} : {embedding:chunk.embedding}),
+        ...(queries ? {similarity:new Map(queries.map(({vector,norm})=>[vector,measuredCosine(vector,chunk.embedding,norm)]))} : {embedding:chunk.embedding}),
         passageId: String(chunk._id),
         ...(chunk.section && {section:chunk.section}),
         ...(chunk.page != null ? { page: chunk.page } : {}),

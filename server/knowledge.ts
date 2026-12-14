@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { Response } from 'express';
@@ -152,9 +153,12 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
   }
 
   async function checkCapacity(spaceId: string, parts: number, replacing?: string) {
-    const docs = await SpaceFile.find({ spaceId, status: { $in:['ready','paused'] }, ...(replacing && { _id: { $ne: replacing } }) })
-      .select('parts').lean();
-    if (docs.reduce((sum, file) => sum + file.parts, parts) > 12000) {
+    const [usage] = await SpaceFile.aggregate<{parts:number}>([
+      {$match: {spaceId:new Types.ObjectId(spaceId), status:{$in:['ready','paused']},
+        ...(replacing && {_id:{$ne:new Types.ObjectId(replacing)}})}},
+      {$group:{_id:null,parts:{$sum:'$parts'}}},
+    ]);
+    if ((usage?.parts ?? 0) + parts > 12000) {
       throw new HttpError(422, 'This space would exceed 12,000 passages. Create a new space or remove a file.');
     }
   }

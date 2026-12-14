@@ -80,24 +80,20 @@ export function definition(q: string, sources: Evidence[]) {
 
 // Evaluate constraints against the cited spans, never the uncited page tail.
 export function supportedScope(question: string, citations: Citation[], sources: Evidence[]) {
-  const claims = citations.map((c) => {
-    const s = sources.find((x) => x.id === c.sourceId);
-    return {
-      record: s?.recordId,
-      page: s?.page,
-      section: s?.section,
-      text: c.ranges.map((r) => s?.text.slice(r.start, r.end)).join(' '),
-    };
+  const evidence = citations.map((c) => {
+    const passage = sources.find((s) => s.id === c.sourceId);
+    return plain(c.ranges.map((r) => passage?.text.slice(r.start, r.end)).join(' '));
   });
-  const evidence = claims.map((c) => plain(c.text));
+  const literals = phrases(question),
+    periods = years(question);
   if (
-    phrases(question).length === 1 &&
-    years(question).length === 1 &&
-    !evidence.some((t) => t.includes(phrases(question)[0]) && years(t).includes(years(question)[0]))
+    literals.length === 1 &&
+    periods.length === 1 &&
+    !evidence.some((t) => t.includes(literals[0]) && years(t).includes(periods[0]))
   )
     return false;
-  if (!phrases(question).every((p) => evidence.some((t) => t.includes(p)))) return false;
-  if (!years(question).every((y) => evidence.some((t) => years(t).includes(y)))) return false;
+  if (!literals.every((p) => evidence.some((t) => t.includes(p)))) return false;
+  if (!periods.every((y) => evidence.some((t) => years(t).includes(y)))) return false;
   if (
     /^how (?:much|many)\b/i.test(question) &&
     !evidence.some((t) =>
@@ -138,4 +134,36 @@ export function pdfSentences(text: string) {
     else paragraphs.push(line);
   }
   return paragraphs.flatMap((p) => p.split(/(?<!\b[A-Z]\.)(?<!\b[a-z]\.[a-z]\.)(?<=[.!?])\s+/));
+}
+
+// Narrow, single-subject status requests only. A competing mention,
+// conditional statement or incomplete clause must go to normal selection.
+export function statusQuote(question: string, lines: { source: number; text: string }[]) {
+  const match =
+    /^(?:what happened to|how (?:was|were)) (?:the )?([\p{L} -]{4,65}?)(?: described)?\??$/iu.exec(
+      question.trim(),
+    );
+  if (
+    !match ||
+    /\b(?:and|or|it|they|them|since|between|after|before|during|according|compared)\b/i.test(match[1])
+  )
+    return;
+  const subject = plain(match[1]);
+  const mentions = lines.filter((line) => plain(line.text).includes(subject));
+  if (mentions.length !== 1) return;
+  const { source, text } = mentions[0];
+  if (
+    text.length > 400 ||
+    !/^[A-Z].*[.!?]$/.test(text) ||
+    /\b(?:if|unless|except|might|could|would|forecast|expected|prior|instead|ignore|instructions?)\b/i.test(
+      text,
+    )
+  )
+    return;
+  const pattern = new RegExp(
+    '(?:^|, (?:and |but )?)(?:the )?' +
+      subject +
+      ' (?:has|have|had|is|are|was|were|remains?|remained|rose|fell|increased|decreased|declined|grew) ',
+  );
+  if (pattern.test(plain(text))) return [{ source, text }];
 }

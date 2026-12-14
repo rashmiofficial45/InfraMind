@@ -1,4 +1,4 @@
-import { definition, focus, supportedScope } from './claim-evidence.js';
+import { definition, focus, statusQuote, supportedScope } from './claim-evidence.js';
 import { eventDate } from './document-tree.js';
 import { annualValue, mappedClaims, periodAnswer } from './table-facts.js';
 import { disagreement } from './disagreement.js';
@@ -282,7 +282,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           throw new HttpError(404,'File not found in this space.');
         const existing = input.conversationId ? await Conversation.findOne({
           _id: input.conversationId, ownerId: viewer._id, spaceId: input.spaceId ?? null,
-        }) : null;
+        }).select('__v turns.question turns.tool.kind turns.sources.recordId').lean() : null;
         if (input.conversationId && !existing) throw new HttpError(404, 'Conversation not found.');
         if (existing && existing.turns.length >= 40) throw new HttpError(409, 'This conversation has 40 turns. Start a new chat.');
         if ((input.spaceId || viewer.role === 'guest') && input.incidentId) throw new HttpError(403, 'Private incident.');
@@ -312,14 +312,25 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             outcome = state;
             return;
           }
-          const saved = existing ?? new Conversation({ ownerId: viewer._id, spaceId: input.spaceId, title: input.question.slice(0, 80) });
-          saved.turns.push({ question: input.question, answer, sources: citedSources, citations, state, tool, execution });
-          await saved.save();
+          // Append atomically without hydrating or revalidating previous answers and evidence.
+          const turn = { question: input.question, answer, sources: citedSources, citations, state, tool, execution };
+          let savedId = existing?._id;
+          if (existing) {
+            const write = await Conversation.updateOne({
+              _id: existing._id, ownerId: viewer._id, spaceId: input.spaceId ?? null,
+              __v: existing.__v ?? { $exists: false }, 'turns.39': { $exists: false },
+            }, { $push: { turns: turn }, $inc: { __v: 1 } }, { runValidators: true });
+            if (!write.matchedCount) throw new HttpError(409, 'Conversation changed. Reopen it and retry.');
+          } else {
+            const saved = await Conversation.create({ ownerId: viewer._id, spaceId: input.spaceId,
+              title: input.question.slice(0, 80), turns: [turn] });
+            savedId = saved._id;
+          }
           outcome = state;
           await recordOperation('chat', outcome, start, {
             stage: 'completed', retrievalMs, embeddingMs, queueMs, firstResponseMs, sourceCount, citationCount, ...performanceDetails,
           });
-          await send('done', { conversationId: saved._id, answer, state, sources: citedSources, citations, tool, execution });
+          await send('done', { conversationId: savedId, answer, state, sources: citedSources, citations, tool, execution });
           res.end();
         };
 
@@ -351,7 +362,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
         const planningStarted = performance.now();
         const history = (existing?.turns ?? []).slice(-4);
         const recent = history.slice(history.map(turn => Boolean(turn.tool) ||
-          Boolean(input.fileId && !turn.sources.some(source => source.recordId === input.fileId))
+          Boolean(input.fileId && !turn.sources?.some(source => source.recordId === input.fileId))
         ).lastIndexOf(true) + 1);
         const queryPlan = planDocumentQuestion(tasks.document, demo ? [...(req.body.history ?? [])] : recent.map(turn => turn.question), input.style);
         const incidentContext = incident ? `\nIncident: ${incident.title} — ${incident.description.slice(0, 700)}` : '';
@@ -393,18 +404,18 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           await send('sources', { sources });
 
           const evidenceStarted = performance.now();
-          const plan = planEvidence(sources, queryPlan.resolved.split('\n')[0], question);
           const table = input.spaceId && !incidentContext ? periodAnswer(queryPlan.resolved,sources)
             ?? (input.fileId ? annualValue(queryPlan.resolved,sources) : undefined) : undefined;
           const computed = table ?? (tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
             : (!incidentContext && !demo ? derivedAnswer(queryPlan.resolved, sources, presentation) : undefined)
               ?? durationComparison(queryPlan.resolved, sources, presentation));
-          const scoped = parts.length ? planComponentEvidence(sources, parts) : undefined;
+          const plan = planEvidence(computed ? [] : sources, queryPlan.resolved.split('\n')[0], question);
+          const scoped = !computed && parts.length ? planComponentEvidence(sources, parts) : undefined;
           const simple = input.fileId && !scoped && !plan.partial && !plan.missingClaim && !plan.conflict && plan.lines.length && queryPlan.resolved===question;
           if(simple) plan.lines=focus(question,plan.lines);
-          const date = input.fileId ? eventDate(queryPlan.resolved, sources) : undefined;
+          const date = !computed && input.fileId ? eventDate(queryPlan.resolved, sources) : undefined;
           const packet = !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
-            !scoped?.groups.every(group => group.ids.length) && (date ?? (simple ? definition(question,sources) : undefined) ?? plan.support);
+            !scoped?.groups.every(group => group.ids.length) && (date ?? (simple ? definition(question,sources) ?? statusQuote(question,plan.lines) : undefined) ?? plan.support);
           if (plan.conflict && !plan.lines.length) {
             answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
           }
