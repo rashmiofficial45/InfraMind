@@ -22,7 +22,7 @@ const topics = [
 const questions = [
   ['Can I try InfraMind without an account?', 'Yes. Choose an incident in the interactive preview to explore a sample response and inspect its source. Sign in with Google, GitHub or email to ask your own questions and save chats.'],
   ['Which documents can I search?', 'The default chat searches synthetic runbooks, including a multi-page PDF. Sign in and open Spaces to upload files, search their contents and ask questions about one collection at a time.'],
-  ['What if a runbook doesn’t have the answer?', 'InfraMind checks the retrieved passages before presenting an answer. When it cannot find enough evidence it says so. Always check the cited text before changing a system.'],
+  ['What if my documents don’t have the answer?', 'InfraMind checks the retrieved passages before presenting an answer. When it cannot find enough evidence it says so. Check the citations or add another file to fill the gap.'],
   ['Where are my questions processed?', 'InfraMind runs retrieval and generation on a self-hosted Oracle Cloud server using Qwen models. Chats are saved to your account. You can delete a conversation from your dashboard. Please keep private logs and credentials out of the demo.'],
 ];
 
@@ -151,8 +151,8 @@ export function Home({dark, toggle, login, loading, error, signedIn, team}: Home
     <div className="im-night">
       <div className="im-scene">
         <section className="im-intro" aria-labelledby="im-title">
-          <h1 id="im-title">Infrastructure answers<br/><em>you can trace.</em></h1>
-          <p>Turn alerts into troubleshooting steps with an AI copilot that cites the exact passage behind each answer.</p>
+          <h1 id="im-title">Document answers<br/><em>you can trace.</em></h1>
+          <p>Ask questions across your PDFs, compare reports and open the passages behind each answer.</p>
           <div className="im-actions">
             <button className="im-primary" disabled={loading} onClick={() => start()}>Open Copilot <ArrowRight size={18}/></button>
             <a href="#explore"><CirclePlay size={19}/>Try the demo</a>
@@ -167,9 +167,9 @@ export function Home({dark, toggle, login, loading, error, signedIn, team}: Home
       <h2>How it works</h2>
       <div className="im-process">
         <article><WorkflowArt step={1}/>
-          <h3>Describe the incident</h3><p>Start with the symptom, error code or alert you see. Add context in a follow-up question.</p></article>
+          <h3>Gather your files</h3><p>Upload related documents to a space. Ask about the collection or select a single file.</p></article>
         <article><WorkflowArt step={2}/>
-          <h3>Find the right passage</h3><p>Hybrid search looks for exact terms and related concepts across the available runbooks.</p></article>
+          <h3>Find the right passage</h3><p>Hybrid search looks for exact terms and related concepts across the files you selected.</p></article>
         <article><WorkflowArt step={3}/>
           <h3>Check the evidence</h3><p>Open a citation to read the original text. If the sources fall short, InfraMind flags the gap.</p></article>
       </div>

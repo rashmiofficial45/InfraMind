@@ -75,7 +75,7 @@ function Visitor({ dark, toggle }: Appearance) {
       title={<><span>Copilot</span><ChevronRight size={14} className="workspace-breadcrumb-arrow" />{header}</>}
       actions={<><SpacesLink compact />{tools}{actions}</>} footer={footer}
       navigation={navigation}>
-      <h1 className="sr-only">Infrastructure Copilot</h1>
+      <h1 className="sr-only">Document Copilot</h1>
       {chat}
     </WorkspaceShell>} />;
 }
@@ -98,7 +98,7 @@ export function Privacy() {
   return <main className="privacy">
     <a href="/">← InfraMind</a>
     <h1>InfraMind privacy notice</h1>
-    <p>Updated 13 December 2026. InfraMind is an infrastructure troubleshooting demo. Please use sample questions and keep passwords, personal details and confidential logs out of your chats.</p>
+    <p>Updated 14 December 2026. InfraMind searches documents and provides an interactive demo. Please use sample questions and keep passwords, personal details and confidential logs out of your chats.</p>
     <h2>Signing in</h2>
     <p>Clerk manages sign-in and session cookies. When you use Google or GitHub, Clerk receives your account identifier, basic profile and email to authenticate you. The dashboard can display your first name. InfraMind associates saved conversations with a derived account identifier. Signing in does not give you access to the private team workspace.</p>
     <h2>Questions and answers</h2>

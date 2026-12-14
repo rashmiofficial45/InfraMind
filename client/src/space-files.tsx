@@ -88,7 +88,7 @@ function FileQueue({ path, offline, ready }: { path: string; offline: boolean; r
       onDrop={event => { event.preventDefault(); setOver(false); void upload([...event.dataTransfer.files]); }}>
       <div className="space-upload-icon"><CloudUpload size={23}/></div>
       <div><strong>{busy ? 'Keep this space open while indexing' : 'Drop files here'}</strong>
-        <p>PDF, MD, TXT, CSV, LOG or JSON · 5 MB per file · up to 250 PDF pages</p></div>
+        <p>PDF, MD, TXT, CSV, LOG or JSON · 5 MiB per file · up to 250 PDF pages and 600 passages</p></div>
       <input ref={picker} hidden multiple type="file" aria-label="Choose files to index" accept={accepted}
         onChange={event => { void upload(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
       {busy ? <Button variant="outline" onClick={() => running.current?.abort()}>Stop uploads</Button>

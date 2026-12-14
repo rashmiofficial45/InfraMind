@@ -38,6 +38,16 @@ test('a saved legacy DNS answer opens with readable sections, table, command flo
   await expect(answer).not.toContainText('### Case D');
   await expect(answer.getByRole('heading', { name: 'Case D — Connecting external' })).toHaveCount(0);
   const citation = answer.getByRole('button', { name: 'Source 1: DNS guide' });
+  await expect(page.getByRole('combobox',{name:/Answer (source|style)/})).toHaveCount(0);
+  const modes = page.getByRole('group',{name:'Answer format'});
+  await expect(modes.getByRole('button')).toHaveCount(2);
+  for (const name of ['Structured','Standard']) {
+    await modes.getByRole('button',{name}).click();
+    await expect(modes.getByRole('button',{name})).toHaveAttribute('aria-pressed','true');
+    await expect(answer.getByRole('table').getByRole('cell',{name:'Example registrar'})).toBeVisible();
+    await expect(citation).toBeVisible();
+    await expect(answer.locator('pre code')).toHaveText('Commit → Push → Deploy');
+  }
   await citation.press('Enter');
   await expect(page.locator('.evidence-text')).toContainText('Source 1 · Chunk 1');
   await expect(page.locator('.evidence-text').getByRole('table').getByRole('cell', { name: 'Example registrar' })).toBeVisible();

@@ -21,7 +21,7 @@ import './copilot.css';
 
 const pages = {
   overview: { nav: 'Overview', title: 'Overview', detail: 'A live view of your knowledge, incidents and AI runtime.', icon: LayoutDashboard },
-  copilot: { nav: 'Copilot', title: 'IT Support Copilot', detail: 'Ask an infrastructure question and inspect the evidence behind the answer.', icon: Sparkles },
+  copilot: { nav: 'Copilot', title: 'Document Copilot', detail: 'Ask about your workspace and open a citation to check the source.', icon: Sparkles },
   knowledge: { nav: 'Knowledge base', title: 'Knowledge base', detail: 'Manage the documents your workspace can cite.', icon: BookOpen },
   incidents: { nav: 'Incidents', title: 'Incidents', detail: 'Track infrastructure issues and reuse past resolutions.', icon: LifeBuoy },
   playground: { nav: 'RAG playground', title: 'RAG playground', detail: 'Compare retrieval strategies and inspect ranked evidence.', icon: FlaskConical },
