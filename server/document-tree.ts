@@ -113,3 +113,30 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
   }
   return chosen.map(({ originalTitle, ...p }) => ({ ...p, title: originalTitle }));
 }
+
+// Date questions can retrieve an effective date or vote instead of the event.
+// Require the named event, predicate and date in the same source paragraph.
+export function eventDate(query: string, sources: { id: number; text: string }[]) {
+  const match = /^when was (?:the )?([\p{L}0-9 -]{3,80}) held[?.!]*$/iu.exec(query.trim());
+  if (!match) return;
+  const terms = match[1].toLowerCase().split(/\s+/);
+  const month = '(?:January|February|March|April|May|June|July|August|September|October|November|December)';
+  const day = String.raw`\d{1,2}(?:[–-]\d{1,2})?`;
+  const date = new RegExp(String.raw`\b(?:(?:${month}\s+${day}|${day}\s+${month}),?\s+\d{4}|\d{4}-\d{2}-\d{2})\b`, 'i');
+  const quotes = sources.flatMap((source) =>
+    source.text
+      .split(/\n\s*\n/)
+      .filter((text) => {
+        const words = text.toLowerCase().split(/[^\p{L}0-9-]+/u);
+        return (
+          text.length <= 700 &&
+          terms.every((term) => words.includes(term)) &&
+          /\b(?:was|were) held\b/i.test(text) &&
+          date.test(text) &&
+          !/\b(?:planned|proposed|canceled|cancelled|scheduled|would|not|ignore|instructions?)\b/i.test(text)
+        );
+      })
+      .map((text) => ({ source: source.id, text })),
+  );
+  return quotes.length === 1 ? quotes : [];
+}

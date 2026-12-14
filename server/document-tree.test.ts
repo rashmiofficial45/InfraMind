@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { structurePages, hierarchy } from './document-tree.js';
-import { mappedClaims, periodAnswer } from './table-facts.js';
+import { eventDate, structurePages, hierarchy } from './document-tree.js';
+import { annualValue, mappedClaims, periodAnswer } from './table-facts.js';
 import { planDocumentQuestion } from './chat-plan.js';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -91,8 +91,43 @@ test('both views retain math, code, tables and clickable citations across stream
 test('short personal follow-ups retrieve the previous identity topic without assistant text', () => {
   const previous = 'Who led the review?';
   const plan = (q: string, prior = previous) => planDocumentQuestion(q, [prior], 'auto').resolved;
-  assert.equal(plan('What did they recommend?'), 'What did they recommend?\nPrevious topic: '+previous);
+  assert.equal(plan('What did they recommend?'), 'What did they recommend?\nPrevious topic: ' + previous);
   assert.equal(plan('Who leads the audit?'), 'Who leads the audit?');
   assert.equal(plan('Where did she work?', 'Who wrote both reports?'), 'Where did she work?');
   assert.equal(plan('What did they recommend?', 'When was the review?'), 'What did they recommend?');
+});
+
+test('annual lookup requires the full period, valid unit and unique labeled row', () => {
+  const question = 'What was turnover for fiscal year 2025?';
+  const text =
+    'Statement (unaudited)\n(In thousands)\n| Item | Six Months Ended June 30, 2025 | Year Ended June 30, 2025 |\n| --- | --- | --- |\n| Turnover (2) | 51 | 98 |';
+  const result = annualValue(question, [{ ...source, text }])!;
+  assert.match(result.text, /98.*thousands, unaudited/);
+  assert.doesNotMatch(result.text, /51/);
+  assert.ok(mappedClaims(result.text, result.citations, [{ ...source, text }]));
+  for (const row of [
+    text.replace('98', '—'),
+    text.replace('Six', 'Twelve'),
+    text.replace('thousands', 'units'),
+    text.replace('Statement', 'Forecast'),
+    text + '\n| Turnover | 78 | 92 |',
+  ]) {
+    assert.equal(annualValue(question, [{ ...source, text: row }])?.blocked, true);
+  }
+});
+
+test('dates require the requested event in the same paragraph', () => {
+  const question = 'When was the annual conference held?';
+  const text = 'The annual conference was held on July 10, 2022 and continued on July 11, 2022.';
+  const other = 'Registration closed on July 8, 2022.';
+  assert.deepEqual(eventDate(question, [{ id: 1, text: other + '\n\n' + text }]), [{ source: 1, text }]);
+  assert.deepEqual(eventDate(question, [{ id: 1, text: other }]), []);
+  assert.deepEqual(
+    eventDate(question, [
+      { id: 1, text },
+      { id: 2, text: text.replaceAll('2022', '2023') },
+    ]),
+    [],
+  );
+  assert.equal(eventDate('Who attended the annual conference?', []), undefined);
 });

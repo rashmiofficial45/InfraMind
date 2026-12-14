@@ -1,4 +1,5 @@
-import { mappedClaims, periodAnswer } from './table-facts.js';
+import { eventDate } from './document-tree.js';
+import { annualValue, mappedClaims, periodAnswer } from './table-facts.js';
 import { disagreement } from './disagreement.js';
 import { evidenceGroups, fieldCoverage } from './field-coverage.js';
 import type { ExecutionDetails } from '../shared/execution.js';
@@ -389,13 +390,15 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
 
           const evidenceStarted = performance.now();
           const plan = planEvidence(sources, queryPlan.resolved.split('\n')[0], question);
-          const table = input.spaceId && !incidentContext ? periodAnswer(queryPlan.resolved,sources) : undefined;
+          const table = input.spaceId && !incidentContext ? periodAnswer(queryPlan.resolved,sources)
+            ?? (input.fileId ? annualValue(queryPlan.resolved,sources) : undefined) : undefined;
           const computed = table ?? (tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
             : (!incidentContext && !demo ? derivedAnswer(queryPlan.resolved, sources, presentation) : undefined)
               ?? durationComparison(queryPlan.resolved, sources, presentation));
           const scoped = parts.length ? planComponentEvidence(sources, parts) : undefined;
+          const date = input.fileId ? eventDate(queryPlan.resolved, sources) : undefined;
           const packet = !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
-            !scoped?.groups.every(group => group.ids.length) && plan.support;
+            !scoped?.groups.every(group => group.ids.length) && (date ?? plan.support);
           if (plan.conflict && !plan.lines.length) {
             answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
           }

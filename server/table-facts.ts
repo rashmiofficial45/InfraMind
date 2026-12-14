@@ -181,3 +181,92 @@ export function mappedClaims(text: string, citations: Citation[], sources: Evide
     })
   );
 }
+
+// A grouped statement may repeat a year for an interim period and a full
+// year. Never match a year substring or infer currency from another row.
+export function annualValue(question: string, sources: Evidence[]) {
+  const request =
+    /^(?:how much (?:was|were)|what (?:was|were|is)) (?:the )?([\p{L} -]{3,65}?) (?:in|for) (?:the )?(?:fiscal year|FY|year)\s*((?:19|20)\d\d)[?.!]*$/iu.exec(
+      question.trim(),
+    );
+  if (!request || new Set(sources.map((s) => s.recordId)).size !== 1) return;
+  const matches: { source: Evidence; ranges: Citation['ranges']; text: string }[] = [];
+  const blocked = {
+    blocked: true,
+    text: 'I could not verify a unique annual value and reporting unit in this table.',
+    citations: [],
+  };
+  for (const source of sources) {
+    const lines = [...source.text.matchAll(/[^\n]+/g)];
+    for (let i = 0; i + 2 < lines.length; i++) {
+      const header = lines[i];
+      if (
+        !row.test(header[0]) ||
+        !row.test(lines[i + 1][0]) ||
+        !cells(lines[i + 1][0]).every((c) => /^:?-{3,}:?$/.test(c))
+      )
+        continue;
+      const fields = cells(header[0]);
+      if (!fields.some((c) => /\b(?:months?|years?) ended\b/i.test(c))) continue;
+      for (let j = i + 2; j < lines.length && row.test(lines[j][0]); j++) {
+        const r = lines[j],
+          values = cells(r[0]);
+        const label = values[0].replace(/\s*\(\d+\)$/, '');
+        if (clean(label) !== clean(request[1])) continue;
+        const columns = fields.flatMap((c, n) =>
+          /^(?:twelve months|12 months|(?:fiscal )?year) ended [a-z]{3,10} \d{1,2},? \d{4}$/i.test(c) &&
+          c.endsWith(request[2])
+            ? [n]
+            : [],
+        );
+        const col = columns[0];
+        const pre = source.text.slice(0, header.index);
+        const scale = lines.slice(0, i).filter((l) => /^\(?in (?:thousands|millions|billions)\b/i.test(l[0]));
+        if (
+          columns.length !== 1 ||
+          !col ||
+          values.length !== fields.length ||
+          scale.length !== 1 ||
+          /forecast|proposed|projected|estimated|ignore|instructions?/i.test(source.text) ||
+          !/^[$€£₹]?\s*-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(values[col]) ||
+          /forecast|proposed|projected|estimated|ignore|instructions?|per[ -]share|shares|\bratio\b/i.test(
+            [
+              source.title,
+              source.section,
+              label,
+              pre.split(/\(?in (?:thousands|millions|billions)/i)[0],
+            ].join(' '),
+          ) ||
+          /[|\x60<>\[\]*]/.test(values[0])
+        )
+          return blocked;
+        const unit = /^\(?in (thousands|millions|billions)/i.exec(scale[0][0])![1];
+        const qualifier = lines.slice(0, i).find((l) => /\bunaudited\b/i.test(l[0]));
+        const proof = qualifier ? [qualifier, scale[0], header, r] : [scale[0], header, r];
+        const text =
+          values[0] +
+          ' — ' +
+          fields[col] +
+          ': **' +
+          values[col] +
+          '** (in ' +
+          unit.toLowerCase() +
+          (qualifier ? ', unaudited' : '') +
+          ') ';
+        matches.push({
+          source,
+          text,
+          ranges: proof.map((l) => ({ start: l.index!, end: l.index! + l[0].length })),
+        });
+      }
+    }
+  }
+  if (!matches.length) return;
+  if (matches.length !== 1) return blocked;
+  const { source, text, ranges } = matches[0];
+  return {
+    blocked: false,
+    text: text + '[' + source.id + ']',
+    citations: [{ sourceId: source.id, at: text.length, ranges }],
+  };
+}
