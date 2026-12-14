@@ -85,10 +85,10 @@ test('private spaces isolate files, search and saved chat across signed-in accou
   assert.ok(addr && typeof addr !== 'string');
   const owner = await sign('user_owner');
   const other = await sign('user_other');
-  const call = (token: string, path: string, method = 'GET', data?: object) => {
+  const call = (token: string, path: string, method = 'GET', data?: object, stream = false) => {
     const form = data instanceof FormData;
     return fetch('http://127.0.0.1:' + addr.port + path, {
-      method, headers: { Authorization: 'Bearer ' + token, ...(!form && { 'Content-Type': 'application/json' }) },
+      method, headers: { ...(stream && {Accept:'application/x-ndjson'}), Authorization: 'Bearer ' + token, ...(!form && { 'Content-Type': 'application/json' }) },
       body: form ? data : JSON.stringify(data),
     });
   };
@@ -127,14 +127,19 @@ test('private spaces isolate files, search and saved chat across signed-in accou
     assert.equal((await call(owner, files, 'POST', { text, visibility: 'admin' })).status, 403);
   });
 
-  const indexed = await call(owner, files, 'POST', upload(text));
-  assert.equal(indexed.status, 201);
-  const fileId = (await indexed.json())._id;
+  const indexed = await call(owner, files, 'POST', upload(text), true);
+  assert.match(indexed.headers.get('content-type')!, /ndjson/);
+  const events = (await indexed.text()).trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(events.map(e=>e.type), ['progress','progress','done']);
+  assert.equal(events[1].completed, events[1].total);
+  const fileId = events[2].record._id;
   await t.test('deduplication is scoped and only completed uploads appear in a space', async () => {
     const again = await call(owner, files, 'POST', upload(text));
     assert.equal(again.status, 200);
     assert.equal((await again.json()).alreadyIndexed, true);
     assert.equal((await call(owner, files, 'POST', upload('simulate interruption'))).status, 500);
+    const interrupted = await call(owner, files, 'POST', upload('simulate interruption'), true);
+    assert.equal(JSON.parse((await interrupted.text()).trim().split('\n').at(-1)!).type, 'error');
     assert.equal(await SpaceFile.countDocuments(), 1);
     assert.equal(await SpaceChunk.countDocuments(), 1);
     assert.equal(await Document.countDocuments(), 0);

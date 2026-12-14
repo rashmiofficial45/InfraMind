@@ -190,7 +190,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
     };
   }
 
-  async function ingest(title: string, source: DocumentSource, visibility: Visibility, signal: AbortSignal, timing: IndexTiming, sampleKey?: string, spaceId?: string) {
+  async function ingest(title: string, source: DocumentSource, visibility: Visibility, signal: AbortSignal, timing: IndexTiming, sampleKey?: string, spaceId?: string, progress?: (completed:number,total:number)=>void) {
     const digest = sourceDigest(source);
     const previous = await Document.findOne({ sourceDigest: digest, visibility, ...(spaceId && { spaceId }), status: 'ready' }).select(recordFields);
     if (previous) return { created: false, record: documentRecord(previous, embeddingModel) };
@@ -217,8 +217,10 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       sourceKind: source.kind, sourceBytes: source.bytes, sourceDigest: digest,
     });
     try {
+      progress?.(0, plan.chunks.length);
       await writeChunks(doc, revision, plan, signal, timing, spaceId ? async completed => {
         await Document.updateOne({_id:doc._id,status:'indexing'},{$set:{indexedParts:completed}});
+        progress?.(completed, plan.chunks.length);
       } : undefined);
       signal.throwIfAborted();
       const published = await Document.findOneAndUpdate({ _id: doc._id, status: 'indexing' }, {
@@ -250,29 +252,54 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
   });
 
   router.post('/', canWrite, writes, upload.single('file'), async (req, res) => {
-    const result = await measureIndex(res, 'ingestion', async (signal, timing) => {
-      timing.stage = 'parsing';
-      const { title, text, visibility } = parse(docInput, req.body ?? {});
-      if (visibility === 'admin' && (personal || account(req).role !== 'admin')) throw new HttpError(403, 'Administrator access is required.');
-      if (req.file && text?.trim()) throw new HttpError(400, 'Choose a file or paste text before indexing. Both inputs are filled.');
-      if (!req.file && !text?.trim()) throw new HttpError(400, 'Upload a file or paste text.');
-      const source = req.file ? fileSource(req.file) : textSource(text!);
-      const label = title || req.file?.originalname.trim().slice(0, 160) || 'Untitled runbook';
-      timing.stage = 'queue';
-      const queued = performance.now();
-      return ai.exclusive(async () => {
-        timing.queueMs = performance.now() - queued;
-        const viewer = await authenticate(req);
-        await scope(res, viewer);
-        if (visibility === 'admin' && viewer.role !== 'admin') {
-          throw new HttpError(403, 'Your account does not have access to this action.');
-        }
-        const upload = await ingest(label, source, visibility, signal, timing, undefined, res.locals.spaceId);
-        timing.unchanged = !upload.created;
-        return upload;
-      }, signal);
-    });
-    res.status(result.created ? 201 : 200).json({ ...result.record, alreadyIndexed: !result.created });
+    // Send headers only after validation, queue admission and authorization.
+    // A progress frame never acknowledges publication. Only "done" does.
+    const stream = personal && req.get('accept') === 'application/x-ndjson';
+    let pulse: NodeJS.Timeout | undefined;
+    const frame = (data: object) => {
+      if (!res.destroyed && !res.writableEnded && !res.writableNeedDrain) res.write(JSON.stringify(data) + '\n');
+    };
+    const progress = stream ? (completed: number, total: number) => {
+      if (!res.headersSent) {
+        res.set({'Content-Type':'application/x-ndjson', 'X-Accel-Buffering':'no', 'Cache-Control':'no-store'});
+        pulse = setInterval(() => frame({type:'heartbeat'}), 15000);
+      }
+      frame({type:'progress', completed, total});
+    } : undefined;
+    try {
+      const result = await measureIndex(res, 'ingestion', async (signal, timing) => {
+        timing.stage = 'parsing';
+        const { title, text, visibility } = parse(docInput, req.body ?? {});
+        if (visibility === 'admin' && (personal || account(req).role !== 'admin')) throw new HttpError(403, 'Administrator access is required.');
+        if (req.file && text?.trim()) throw new HttpError(400, 'Choose a file or paste text before indexing. Both inputs are filled.');
+        if (!req.file && !text?.trim()) throw new HttpError(400, 'Upload a file or paste text.');
+        const source = req.file ? fileSource(req.file) : textSource(text!);
+        const label = title || req.file?.originalname.trim().slice(0, 160) || 'Untitled runbook';
+        timing.stage = 'queue';
+        const queued = performance.now();
+        return ai.exclusive(async () => {
+          timing.queueMs = performance.now() - queued;
+          const viewer = await authenticate(req);
+          await scope(res, viewer);
+          if (visibility === 'admin' && viewer.role !== 'admin') {
+            throw new HttpError(403, 'Your account does not have access to this action.');
+          }
+          const upload = await ingest(label, source, visibility, signal, timing, undefined, res.locals.spaceId, progress);
+          timing.unchanged = !upload.created;
+          return upload;
+        }, signal);
+      });
+      const record = { ...result.record, alreadyIndexed: !result.created };
+      if (stream) {
+        if (!res.headersSent) res.set('Content-Type','application/x-ndjson');
+        res.end(JSON.stringify({type:'done',record})+'\n');
+      } else res.status(result.created ? 201 : 200).json(record);
+    } catch (error) {
+      if (!res.headersSent) throw error;
+      if (!res.destroyed) res.end(JSON.stringify({type:'error', error:'Indexing interrupted. Check your files before retrying.'})+'\n');
+    } finally {
+      clearInterval(pulse);
+    }
   });
 
   if (!personal) router.post('/samples', canWrite, writes, async (req, res) => {

@@ -95,3 +95,33 @@ export async function streamChat(
     reader.releaseLock();
   }
 }
+
+export async function indexFile<T>(path: string, body: FormData, signal: AbortSignal,
+    progress: (completed: number, total: number) => void): Promise<T> {
+  const response = await fetchApi(path, {method:'POST', body, signal, headers:{Accept:'application/x-ndjson'}});
+  if (!response.ok) throw await responseError(response);
+  if (!response.headers.get('content-type')?.includes('application/x-ndjson')) return response.json();
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+  const interrupted = 'Upload interrupted. Check your files before retrying.';
+  if (!reader) throw new Error(interrupted);
+  let buffer = '';
+  try {
+    for (;;) {
+      const {value,done} = await reader.read();
+      signal.throwIfAborted();
+      if (done) throw new Error(interrupted);
+      buffer += value;
+      let boundary;
+      while ((boundary=buffer.indexOf('\n'))>=0) {
+        const frame=JSON.parse(buffer.slice(0,boundary));
+        buffer=buffer.slice(boundary+1);
+        if (frame.type==='progress') progress(frame.completed,frame.total);
+        if (frame.type==='error') throw new Error(withRequestId(frame.error,response));
+        if (frame.type==='done' && frame.record?._id) return frame.record;
+      }
+    }
+  } finally {
+    void reader.cancel().catch(()=>undefined);
+    reader.releaseLock();
+  }
+}

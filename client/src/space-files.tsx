@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, CheckCircle2, ChevronDown, CloudUpload, FileText, LoaderCircle, Search, Sparkles, Trash2, X } from 'lucide-react';
 import type { DocumentRecord, Evidence, Health, Strategy } from '../../shared/contracts';
-import { api, ApiError, json } from './api';
+import { api, ApiError, json, indexFile } from './api';
 import { groupMatches } from './space-results';
 import { describeError, Notice } from './ui';
 import { Button } from './ui/button';
@@ -41,18 +41,8 @@ function FileQueue({ path, offline, ready }: { path: string; offline: boolean; r
         body.append('file', file);
         try {
           update('Indexing…');
-          const send = async () => {
-            const poll=new AbortController();
-            const timer=window.setInterval(()=>{
-              api<{title:string;parts:number;indexedParts?:number}[]>(path+'/progress',{signal:poll.signal})
-                .then(jobs=>{
-                  const job=jobs.find(j=>j.title===file.name.slice(0,160));
-                  if(!poll.signal.aborted && job) update(`Indexing · ${job.indexedParts??0} / ${job.parts} passages`);
-                }).catch(()=>{}); // progress is optional, the upload reports failures
-            },3000);
-            try{return await api<FileRecord>(path, {method:'POST',body,signal});}
-            finally{window.clearInterval(timer);poll.abort();}
-          };
+          const send = () => indexFile<FileRecord>(path, body, signal, (completed, total) =>
+            update(`Indexing · ${completed} / ${total} passages`));
           const record = await send().catch(async error => {
             if (!(error instanceof ApiError) || error.status !== 429 || !error.retryAfter) throw error;
             const delay = error.retryAfter * 1000;
