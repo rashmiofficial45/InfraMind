@@ -168,7 +168,7 @@ export function structuredExcerpts(text: string, limit: number) {
     } else if (hasFormatting(block.node)) {
       excerpts.push(text.slice(withHeading ? headingStart : block.start, block.end));
     } else {
-      excerpts.push(...text.slice(block.start, block.end).trim().split(/(?<=[.!?])\s+/));
+      excerpts.push(...text.slice(block.start, block.end).trim().split(/(?<!\b[A-Z]\.)(?<=[.!?])\s+/));
     }
     headingStart = undefined;
   }

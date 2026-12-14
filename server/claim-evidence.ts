@@ -112,7 +112,8 @@ export function supportedScope(question: string, citations: Citation[], sources:
 // Join only continuous plain prose. Never flatten formatted blocks or alter
 // the stored passage. The quote reader maps whitespace back to source offsets.
 export function pdfSentences(text: string) {
-  if (!text.includes('\n') || /(?:^|\n)\s*(?:[#>|*+-]|\d+[.)]\s| {4}\S)|[`|<>]|\[.+?\]\(/m.test(text)) return;
+  if (!text.includes('\n') || /^(?: {0,3}(?:[#>|*]|[+-]\s|\d+[.)]\s)| {4}\S)|[`|<>]|\[.+?\]\(/m.test(text))
+    return;
   const lines = text
     .trim()
     .split(/\n+/)
@@ -126,7 +127,13 @@ export function pdfSentences(text: string) {
   const paragraphs: string[] = [];
   for (const line of lines) {
     const prev = paragraphs.at(-1);
-    if (prev && !/[.!?:]$/.test(prev) && prev.length >= 25 && prev.length + line.length < 1500)
+    if (
+      prev &&
+      (!/[.!?:]$/.test(prev) || /\b[A-Z]\.$/.test(prev)) &&
+      !/^-+\d*-+$/.test(line) &&
+      prev.length >= 25 &&
+      prev.length + line.length < 1500
+    )
       paragraphs[paragraphs.length - 1] += ' ' + line;
     else paragraphs.push(line);
   }
