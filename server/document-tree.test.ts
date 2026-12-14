@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { structurePages, hierarchy } from './document-tree.js';
+import { mappedClaims, periodAnswer } from './table-facts.js';
+import { planDocumentQuestion } from './chat-plan.js';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { RichText } from '../client/src/rich-text.js';
+
+const source = {
+  id: 1,
+  kind: 'document' as const,
+  recordId: 'a',
+  part: 1,
+  score: 1,
+  semantic: 1,
+  keyword: 1,
+  title: 'Results',
+  text: '| Item | 2022 | 2023 |\n| --- | --- | --- |\n| Revenue | $1,000 | $1,250 |',
+};
+const q = 'What is the growth rate of Revenue from 2022 to 2023?';
+test('source mapping survives nested headings and page boundaries without adding text', () => {
+  const parts = structurePages([
+    { page: 1, text: '# Guide\n## Boot\n\nStartup steps.' },
+    { page: 2, text: 'Continue here.' },
+    { page: 3, text: '## Stop\n\nStop safely.' },
+  ]);
+  assert.deepEqual(
+    parts.map((p) => p.section),
+    ['Guide › Boot', 'Guide › Boot', 'Guide › Stop'],
+  );
+  assert.equal(parts[1].text, 'Continue here.');
+  assert.equal(parts[1].page, 2);
+});
+test('hybrid comparison reserves capacity for another relevant file', () => {
+  const rows = ['east', 'west', 'north'].map((text, i) => ({
+    ...source,
+    recordId: i === 2 ? 'b' : 'a',
+    text: 'Revenue report ' + text,
+    embedding: [1, 0],
+  }));
+  assert.deepEqual(
+    hierarchy('compare revenue report', [1, 0], rows, 2).map((r) => r.recordId),
+    ['a', 'b'],
+  );
+});
+test('growth uses both year columns and exact row mappings', () => {
+  const r = periodAnswer(q, [source])!;
+  assert.match(r.text, /25%/);
+  assert.ok(mappedClaims(r.text, r.citations, [source]));
+  assert.equal(r.citations.length, 2);
+  assert.equal(mappedClaims(r.text.slice(1), r.citations, [source]), false);
+  assert.equal(mappedClaims(r.text, r.citations, [{ ...source, text: 'short' }]), false);
+});
+test('missing, ambiguous, inconsistent and forecast operands do not become arithmetic', () => {
+  for (const v of ['—', '0', '€20', '-5', '25*', '12 forecast'])
+    assert.equal(periodAnswer(q, [{ ...source, text: source.text.replace('$1,000', v) }])?.blocked, true);
+  assert.equal(
+    periodAnswer(q, [source, { ...source, id: 2, text: source.text.replace('1,250', '1,100') }])?.blocked,
+    true,
+  );
+});
+test('previous year follows only one dated subject', () => {
+  assert.match(
+    planDocumentQuestion('What about the previous year?', ['How much was revenue in 2023?'], 'auto').resolved,
+    /2022/,
+  );
+  assert.equal(planDocumentQuestion('What about the previous year?', [q], 'auto').needsClarification, true);
+});
+test('both views retain math, code, tables and clickable citations across stream prefixes', () => {
+  const text = 'Evidence [1]\n\nDetail here.\n\n|a|b|\n|---|---|\n|1|2|\n\n```js\nlet a = 1;\n```\n\n$$x^2$$';
+  for (const structured of [false, true]) {
+    const render = (t: string) =>
+      renderToStaticMarkup(
+        createElement(RichText, {
+          text: t,
+          structured,
+          sources: [source],
+          citations: [{ sourceId: 1, at: 9, ranges: [{ start: 0, end: 4 }] }],
+          select: () => {},
+        }),
+      );
+    for (const t of [text.slice(0, 12), text.slice(0, 55), text])
+      assert.match(render(t), /aria-label="Source 1/);
+    const html = render(text);
+    for (const tag of ['table', 'code', 'math']) assert.match(html, new RegExp('<' + tag + '[ >]'));
+    assert.equal(html.includes('<h2>Answer'), structured);
+  }
+});

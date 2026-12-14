@@ -7,9 +7,11 @@ export interface Passage {
   title: string;
   part: number;
   page?: number;
+  section?: string;
   passageId?: string;
   text: string;
   embedding?: number[];
+  similarity?: Map<number[],number>;
 }
 
 const passageCharacters = 1600;
@@ -170,7 +172,7 @@ const words = (text: string) => new Set(
 export const defaultRelevance = { semanticFloor: 0.5, keywordFloor: 0.3, lexicalRerank: 0 };
 export type Relevance = typeof defaultRelevance;
 
-export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding'>>(
+export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding' | 'similarity'>>(
   query: string, vector: number[], chunks: T[], limit = 4, strategy: Strategy = 'hybrid', relevance = defaultRelevance,
 ) {
   const queryTerms = words(query);
@@ -189,7 +191,7 @@ export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding'>>(
     const keyword = directOwner ? 1 : matchedTerms / Math.max(queryTerms.size, 1);
     const keywordMatch = keyword >= relevance.keywordFloor && (directOwner || matchedTerms >= Math.min(queryTerms.size, 2));
     const semantic = strategy === 'keyword' ? null
-      : validVector(chunk.embedding, vector.length) && validVector(vector) ? cosine(vector, chunk.embedding) : null;
+      : chunk.similarity?.get(vector) ?? (validVector(chunk.embedding, vector.length) && validVector(vector) ? cosine(vector, chunk.embedding) : null);
     if (strategy !== 'keyword' && semantic === null) continue;
     const semanticMatch = semantic !== null && semantic >= relevance.semanticFloor;
     const matches = { keyword: keywordMatch, semantic: semanticMatch, hybrid: keywordMatch || semanticMatch };

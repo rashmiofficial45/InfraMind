@@ -47,7 +47,7 @@ export function pdfOcr(bytes: Uint8Array): PdfOcr | undefined {
   let attempted = 0;
   let deadline = 0;
   return async (page, signal) => {
-    if (!Number.isSafeInteger(page) || page < 1 || page > 100 || attempted >= maximumPages) {
+    if (!Number.isSafeInteger(page) || page < 1 || page > 250 || attempted >= maximumPages) {
       throw new Error('The document OCR page budget was exceeded.');
     }
     signal?.throwIfAborted();

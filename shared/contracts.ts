@@ -55,6 +55,7 @@ export interface Evidence {
   title: string;
   part: number;
   page?: number;
+  section?: string;
   passageId?: string;
   text: string;
   score: number;

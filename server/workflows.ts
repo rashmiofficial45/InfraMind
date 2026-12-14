@@ -1,3 +1,4 @@
+import { mappedClaims, periodAnswer } from './table-facts.js';
 import { disagreement } from './disagreement.js';
 import { evidenceGroups, fieldCoverage } from './field-coverage.js';
 import type { ExecutionDetails } from '../shared/execution.js';
@@ -208,9 +209,12 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
   router.post('/chat', aiLimit, async (req, res) => {
     const input = parse(z.object({
       mode: z.enum(lookupModes).default('private'),
-      style: z.enum(answerStyles).default('auto'),
+      style: z.enum(answerStyles).default('auto'), fileId: objectId.optional(),
       question: requiredText(2000), conversationId: objectId.optional(), spaceId: objectId.optional(), incidentId: objectId.optional(),
     }), req.body);
+    if(input.fileId && !input.spaceId) throw new HttpError(400, 'Select a space for this file.');
+    // Retired clients may still send auto. Never turn missing evidence into network consent.
+    if (input.mode === 'auto') input.mode = 'private';
     const controller = new AbortController();
     const disconnect = () => controller.abort();
     res.once('close', disconnect);
@@ -265,6 +269,8 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
         if (!direct) observe('Admission and queue', start);
         const viewer = await authenticate(req);
         if (input.spaceId) await requireSpace(viewer._id, input.spaceId);
+        if(input.fileId && !await SpaceFile.exists({_id:input.fileId,spaceId:input.spaceId,status:'ready'}))
+          throw new HttpError(404,'File not found in this space.');
         const existing = input.conversationId ? await Conversation.findOne({
           _id: input.conversationId, ownerId: viewer._id, spaceId: input.spaceId ?? null,
         }) : null;
@@ -364,7 +370,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           startedRetrieval = performance.now();
           const ambiguous = queryPlan.needsClarification || needsClarification(question);
           const retrieved = ambiguous ? [] : await retrieval.retrieve(
-            question, viewer.role, 'hybrid', 'all', signal, ms => { embeddingMs = ms; }, current => { stage = current; }, parts, input.spaceId,
+            question, viewer.role, 'hybrid', 'all', signal, ms => { embeddingMs = ms; }, current => { stage = current; }, parts, input.spaceId, input.fileId,
           );
           retrievalMs = performance.now() - startedRetrieval;
           if (!ambiguous) observe('Document retrieval', startedRetrieval);
@@ -377,9 +383,10 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
 
           const evidenceStarted = performance.now();
           const plan = planEvidence(sources, queryPlan.resolved.split('\n')[0], question);
-          const computed = tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
+          const table = input.spaceId && !incidentContext ? periodAnswer(queryPlan.resolved,sources) : undefined;
+          const computed = table ?? (tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
             : (!incidentContext && !demo ? derivedAnswer(queryPlan.resolved, sources, presentation) : undefined)
-              ?? durationComparison(queryPlan.resolved, sources, presentation);
+              ?? durationComparison(queryPlan.resolved, sources, presentation));
           const scoped = parts.length ? planComponentEvidence(sources, parts) : undefined;
           const packet = !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
             !scoped?.groups.every(group => group.ids.length) && plan.support;
@@ -392,7 +399,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           if (computed) {
             answer = computed.text;
             citations = computed.citations;
-            state = 'partial' in computed && computed.partial ? 'partial' : 'answered';
+            state = table?.blocked ? 'abstained' : 'partial' in computed && computed.partial ? 'partial' : 'answered';
             if (state === 'answered') coveredParts = requestedParts;
             observe('Calculation and citation verification', evidenceStarted);
           } else if (packet) {
@@ -477,6 +484,9 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           answer = 'Document processing is temporarily unavailable.';
           state = 'abstained';
           citations = [];
+        }
+        if (input.mode==='private' && state!=='abstained' && !mappedClaims(answer,citations,sources)) {
+          state='abstained'; answer=abstention; citations=[]; coveredParts=0;
         }
         const citedIds = new Set(citations.map(citation => citation.sourceId));
         if (lookup && state === 'abstained' && answer === abstention) return outside(lookup);

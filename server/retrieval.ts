@@ -5,7 +5,8 @@ import { runbooks } from './samples.js';
 import { visibleDocuments } from './knowledge.js';
 import { Chunk as TeamChunk, Document as TeamDocument, SpaceChunk, SpaceFile, Incident } from './models.js';
 import type { Ollama } from './ollama.js';
-import { defaultRelevance, rank, validVector } from './rag.js';
+import { hierarchy } from './document-tree.js';
+import { cosine, defaultRelevance, rank, validVector } from './rag.js';
 import type { Passage } from './rag.js';
 
 export class Retrieval {
@@ -27,7 +28,7 @@ export class Retrieval {
     return this.samples.slice();
   }
 
-  private async documents(role: Role, strategy: Strategy, ids?: string[], retries = 2, spaceId?: string): Promise<Passage[]> {
+  private async documents(role: Role, strategy: Strategy, ids?: string[], retries = 2, spaceId?: string, search?: {vectors:number[][]; signal?:AbortSignal}): Promise<Passage[]> {
     const Document = spaceId ? SpaceFile : TeamDocument;
     const Chunk = spaceId ? SpaceChunk : TeamChunk;
     const needsVector = strategy !== 'keyword';
@@ -39,25 +40,35 @@ export class Retrieval {
     if (!docs.length) return [];
     const revisions = docs.flatMap(doc => doc.activeRevision ? [doc.activeRevision] : []);
     const legacy = docs.flatMap(doc => doc.activeRevision ? [] : [doc._id]);
-    const chunks = await Chunk.find({
+    const chunks = Chunk.find({
       documentId: { $in: docs.map(doc => doc._id) }, ...(needsVector ? { embeddingModel: this.model } : {}),
       $or: [
         ...(revisions.length ? [{ revision: { $in: revisions } }] : []),
         ...(legacy.length ? [{ revision: null, documentId: { $in: legacy } }] : []),
       ],
-    }).select('documentId revision title part page text' + (needsVector ? ' embedding' : '')).limit(5001).lean();
-    if (chunks.length > 5000) throw new HttpError(422, 'Knowledge search is limited to 5,000 chunks.');
+    }).select('documentId revision title part page section text' + (needsVector ? ' embedding' : '')).limit(5001).lean().cursor({batchSize:48});
     const active = new Map(docs.map(doc => [String(doc._id), doc.activeRevision ?? null]));
     const counts = new Map<string, number>();
-    const passages = chunks.flatMap((chunk): Passage[] => {
+    const passages:Passage[]=[];
+    const seen=new Set<string>();
+    for await (const chunk of chunks) {
+      search?.signal?.throwIfAborted();
+      if(passages.length>=5000) throw new HttpError(422, 'Knowledge search is limited to 5,000 chunks.');
       const recordId = String(chunk.documentId);
-      if (active.get(recordId) !== (chunk.revision ?? null)) return [];
+      if (active.get(recordId) !== (chunk.revision ?? null)) continue;
+      const key = recordId+':'+chunk.part;
+      if(seen.has(key) || (search?.vectors.length && !validVector(chunk.embedding,search.vectors[0].length)))
+        throw new HttpError(503,'Invalid passage index. Reindex the affected file.');
+      seen.add(key);
       counts.set(recordId, 1 + (counts.get(recordId) ?? 0));
-      return [{ recordId, kind: 'document', title: chunk.title, part: chunk.part,
-        text: chunk.text, embedding: chunk.embedding, passageId: String(chunk._id),
+      passages.push({ recordId, kind: 'document', title: chunk.title, part: chunk.part,
+        text: chunk.text,
+        ...(search ? {similarity:new Map(search.vectors.map(v=>[v,cosine(v,chunk.embedding)]))} : {embedding:chunk.embedding}),
+        passageId: String(chunk._id),
+        ...(chunk.section && {section:chunk.section}),
         ...(chunk.page != null ? { page: chunk.page } : {}),
-      }];
-    });
+      });
+    }
     // A reader can have captured the old pointer just before the old chunks were retired.
     const incomplete = docs.filter(doc => counts.get(String(doc._id)) !== doc.parts);
     if (incomplete.length) {
@@ -65,9 +76,10 @@ export class Retrieval {
         .select('_id activeRevision').lean();
       if (latest.length !== incomplete.length || latest.some(doc => (doc.activeRevision ?? null) !== active.get(String(doc._id)))) {
         if (!retries) throw new HttpError(503, 'The knowledge index changed during retrieval. Try again.');
-        return this.documents(role, strategy, ids, retries - 1, spaceId);
+        return this.documents(role, strategy, ids, retries - 1, spaceId, search);
       }
     }
+    if(incomplete.length) throw new HttpError(503, 'Incomplete index. Reindex the affected file before searching.');
     return passages;
   }
 
@@ -85,9 +97,9 @@ export class Retrieval {
 
   async retrieve(query: string, role: Role, strategy: Strategy, corpus: 'all' | 'documents' | 'incidents',
       signal?: AbortSignal, onEmbedding?: (ms: number) => void,
-      onStage?: (stage: 'embedding' | 'retrieval') => void, components: string[] = [], spaceId?: string): Promise<Evidence[]> {
+      onStage?: (stage: 'embedding' | 'retrieval') => void, components: string[] = [], spaceId?: string, fileId?: string): Promise<Evidence[]> {
     signal?.throwIfAborted();
-    const passages = spaceId ? await this.documents(role, strategy, undefined, 2, spaceId)
+    let passages = spaceId ? [] as Passage[]
       : role === 'guest' ? await this.visitorPassages(signal)
       : corpus === 'incidents' ? [] : await this.documents(role, strategy);
     const needsVector = strategy !== 'keyword';
@@ -96,7 +108,7 @@ export class Retrieval {
       status: 'Resolved', resolution: { $nin: ['', null] },
     }).sort({ updatedAt: -1 }).limit(50).lean();
     signal?.throwIfAborted();
-    if (!passages.length && !resolved.length) return [];
+    if (!spaceId && !passages.length && !resolved.length) return [];
     let vector: number[] = [];
     let componentVectors: number[][] = [];
     if (needsVector) {
@@ -106,6 +118,8 @@ export class Retrieval {
       onEmbedding?.(performance.now() - embeddingStart);
       onStage?.('retrieval');
     }
+    if(spaceId) passages=await this.documents(role,strategy,fileId?[fileId]:undefined,2,spaceId,
+      {vectors:needsVector?[vector,...componentVectors]:[],signal});
     const historical = resolved.map(item => ({
       item,
       passage: {
@@ -133,7 +147,9 @@ export class Retrieval {
     }
     signal?.throwIfAborted();
     passages.push(...historical.map(({ passage }) => passage));
-    const ranked = rank(query, vector, passages, this.topK, strategy);
+    const ranked = spaceId && strategy==='hybrid'
+      ? hierarchy(query,vector,passages,this.topK)
+      : rank(query, vector, passages, this.topK, strategy);
     // Preserve literal identifiers (e.g. DNS names, dotted versions and log codes)
     // even when the general runbook tokenizer discards punctuation or short words.
     if (spaceId && strategy === 'keyword') {
@@ -149,7 +165,7 @@ export class Retrieval {
       const key = passage.passageId ?? `${passage.kind}:${passage.recordId}:${passage.part}`;
       if (!selected.has(key)) selected.set(key, passage);
     }
-    return [...selected.values()].slice(0, this.topK).map(({ embedding: _embedding, ...source }, index) => ({
+    return [...selected.values()].slice(0, this.topK).map(({ embedding: _embedding, similarity:_similarity, ...source }, index) => ({
       ...source, id: index + 1,
     }));
   }

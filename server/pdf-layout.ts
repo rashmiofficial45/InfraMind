@@ -389,7 +389,8 @@ export async function extractPdfPages(pdf: PDFDocumentProxy, { signal, ocr }: Ex
     try { text = await extractPage(page); }
     finally { page.cleanup(); }
     signal?.throwIfAborted();
-    if (usable(text)) pages.push({ page: number, text, mode: 'text' });
+    // A folio alone is not a searchable page, even in a partly scanned file.
+    if (usable(text) && !/^(?:page\s*)?\d{1,5}(?:\s*(?:of|\/)\s*\d+)?$/i.test(text.trim())) pages.push({ page: number, text, mode: 'text' });
     else if (!ocr) pages.push({ page: number, text: '', mode: 'unreadable', warning: 'no-text-layer' });
     else {
       try {

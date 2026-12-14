@@ -163,10 +163,13 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       const batch = plan.chunks.slice(offset, offset + 8);
       timing.stage = 'embedding';
       const started = performance.now();
-      const vectors = await ai.embed(batch.map(chunk => chunk.text), signal).finally(() => {
+      const vectors = await ai.embed(batch.map(chunk => chunk.section && !chunk.text.startsWith('#') ? chunk.section + '\n' + chunk.text : chunk.text), signal).finally(() => {
         timing.embeddingMs = (timing.embeddingMs ?? 0) + performance.now() - started;
       });
-      dimensions ??= vectors[0].length;
+      dimensions ??= vectors[0]?.length;
+      if (!dimensions || vectors.length !== batch.length || vectors.some(v=>v.length!==dimensions || !v.every(Number.isFinite) || !v.some(Boolean))) {
+        throw new HttpError(502, 'Incomplete or invalid embedding batch. Retry indexing.');
+      }
       if (vectors[0].length !== dimensions) throw new HttpError(502, 'Ollama changed embedding dimensions during indexing.');
       signal.throwIfAborted();
       timing.stage = 'persistence';
@@ -214,10 +217,12 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       sourceKind: source.kind, sourceBytes: source.bytes, sourceDigest: digest,
     });
     try {
-      await writeChunks(doc, revision, plan, signal, timing);
+      await writeChunks(doc, revision, plan, signal, timing, spaceId ? async completed => {
+        await Document.updateOne({_id:doc._id,status:'indexing'},{$set:{indexedParts:completed}});
+      } : undefined);
       signal.throwIfAborted();
       const published = await Document.findOneAndUpdate({ _id: doc._id, status: 'indexing' }, {
-        $set: { ...publishedFields(plan, revision), status: 'ready' },
+        $set: { ...publishedFields(plan, revision), status: 'ready' }, $unset:{indexedParts:1},
       }, { new: true }).select(recordFields);
       if (!published) throw new HttpError(409, 'The document changed during indexing. Upload it again.');
       return { created: true, record: documentRecord(published, embeddingModel) };
@@ -237,6 +242,11 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
     const documents = await Document.find({ status: 'ready', ...(personal ? { spaceId: res.locals.spaceId } : visibleDocuments(account(req).role)) })
       .select(recordFields).sort({ createdAt: -1 });
     res.json(documents.map(doc => documentRecord(doc, embeddingModel)));
+  });
+
+  if(personal) router.get('/progress', async (_req,res)=>{
+    const jobs=await Document.find({spaceId:res.locals.spaceId,status:'indexing'}).select('title parts indexedParts').lean();
+    res.json(jobs);
   });
 
   router.post('/', canWrite, writes, upload.single('file'), async (req, res) => {

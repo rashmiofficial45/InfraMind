@@ -66,6 +66,9 @@ test('private spaces isolate files, search and saved chat across signed-in accou
   app.use('/spaces', spaceRoutes(ai));
   app.use('/spaces/:spaceId/files', knowledgeRoutes(ai, config.embed, true));
   app.use('/conversations', conversationRoutes);
+  // Independent router instance keeps the file-scope cases in a fresh rate-limit window.
+  const scoped=workflowRoutes(ai,new Retrieval(ai,config.embed),config.embed);
+  app.use((req,res,next)=>req.body?.fileId ? scoped(req,res,next) : next());
   app.use(workflowRoutes(ai, new Retrieval(ai, config.embed), config.embed));
   app.use(((error, _req, res, _next) => res.sendStatus(error.status || (error.code === 11000 ? 409 : 500))) as express.ErrorRequestHandler);
   const dbName = 'inframind_spaces_' + randomUUID().replaceAll('-', '');
@@ -186,7 +189,16 @@ test('private spaces isolate files, search and saved chat across signed-in accou
     assert.equal(await Conversation.countDocuments({ spaceId: id }), 0);
   });
 
-  await t.test('online fallback requires per-turn consent and keeps saved sources account-scoped', async child => {
+  await t.test('file selection is restricted to active files in the requested space',async()=>{
+    const document=await SpaceFile.findOne({spaceId:separate,status:'ready'}).lean();
+    assert.ok(document);
+    const fileId=String(document._id);
+    assert.equal((await call(owner,'/chat','POST',{question,spaceId:id,fileId})).status,404);
+    assert.equal((await call(other,'/chat','POST',{question,spaceId:separate,fileId})).status,404);
+    assert.match(await (await call(owner,'/chat','POST',{question,spaceId:separate,fileId})).text(),/28 seconds/);
+    assert.equal((await call(other,folder+'/progress')).status,404);
+  });
+  await t.test('automatic fallback stays private and explicit legacy requests require per-turn consent and keeps saved sources account-scoped', async child => {
     const requests: URL[] = [];
     const real = globalThis.fetch;
     child.mock.method(globalThis, 'fetch', async (url: URL | string, init: RequestInit) => {
@@ -205,7 +217,10 @@ test('private spaces isolate files, search and saved chat across signed-in accou
     const [prior] = await (await call(owner, '/conversations?spaceId=' + separate)).json();
     // Force a high-similarity, irrelevant cache passage for the location query.
     child.mock.method(ai, 'embed', async (texts: string[]) => texts.map(() => [1, 0]));
-    const stream = await (await call(owner, '/chat', 'POST', { ...online, conversationId: prior._id, mode: 'auto' })).text();
+    const fallback = await (await call(owner, '/chat', 'POST', { ...online, conversationId: prior._id, mode: 'auto' })).text();
+    assert.doesNotMatch(fallback, /"type":"tool"/);
+    assert.equal(requests.length, 0);
+    const stream = await (await call(owner, '/chat', 'POST', { ...online, conversationId: prior._id, mode: 'location' })).text();
     assert.match(stream, /"type":"tool".*"kind":"location"/);
     assert.ok(stream.indexOf('"type":"tool"') < stream.indexOf('"type":"token"'));
     assert.match(stream, /"state":"answered"/);

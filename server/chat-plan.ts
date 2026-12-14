@@ -15,6 +15,12 @@ export function planDocumentQuestion(original: string, history: string[], style:
   if (follow && subject && !/\b(?:and|or|both|it|they|the|this|that)\b/i.test(subject)) {
     resolved = 'What is '+subject+' '+(follow[1] ?? 'schedule')+'?';
   }
+  if(previous && /^(?:and )?(?:what about |how about )?(?:the )?(?:previous|prior) year[?.!]*$/i.test(original)){
+    const years=previous.match(/\b(?:19|20)\d{2}\b/g)??[];
+    if(years.length===1) resolved=previous.replace(years[0],String(Number(years[0])-1));
+    else return {original,resolved:original,style,tool:'documents' as const,complexity:'fast' as const,requirements:[],needsClarification:true};
+  }
+  if(previous && /^where does it say that[?.!]*$/i.test(original)) resolved=previous;
   if (other && previous) {
     // Resolve only an explicit pair in a recent user question. Never source
     // new context from previous model output or evidence snapshots.

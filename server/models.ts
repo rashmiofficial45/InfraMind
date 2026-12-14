@@ -20,7 +20,7 @@ const docSchema = new Schema({
   sourceKind: { type: String, enum: ['text', 'pdf'] },
   sourceBytes: { type: Buffer, select: false },
   sourceDigest: { type: String, select: false },
-  indexVersion: Number,
+  indexVersion: Number, indexedParts: Number,
   activeRevision: String,
   reindex: reindexSchema,
   reindexFailed: Boolean,
@@ -37,7 +37,7 @@ const chunkSchema = new Schema({
   documentId: { type: objectId, required: true, index: true },
   title: { type: String, required: true },
   part: { type: Number, required: true },
-  page: Number,
+  page: Number, section: String,
   revision: String,
   text: { type: String, required: true },
   embedding: { type: [Number], required: true },
@@ -69,7 +69,7 @@ const sessionSchema = new Schema({
 });
 
 const evidenceSchema = new Schema({
-  id: Number, recordId: String, kind: String, title: String, part: Number, page: Number, passageId: String,
+  id: Number, recordId: String, kind: String, title: String, part: Number, page: Number, section: String, passageId: String,
   text: String, score: Number, semantic: Number, keyword: Number,
 }, { _id: false });
 
