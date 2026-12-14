@@ -94,6 +94,8 @@ export function periodAnswer(question: string, sources: Evidence[]) {
     uncertain ||
     !left ||
     !right ||
+    left.source.recordId !== right.source.recordId ||
+    left.source.section !== right.source.section ||
     left.unit !== right.unit ||
     facts.some((f) => f.unit !== left.unit || f.value !== (f.year === a ? left : right).value)
   )
@@ -158,8 +160,6 @@ export function periodAnswer(question: string, sources: Evidence[]) {
     (shown === result ? ' = ' : ' ≈ ') +
     shown +
     (unit === '%' ? '%' : unit ? ' ' + unit : '');
-  if (left.source.recordId !== right.source.recordId)
-    text += '\n\nAssumes the two sources use the same reporting basis.';
   return { text, citations, blocked: false };
 }
 

@@ -155,3 +155,61 @@ test('percentage point phrasing retains units, conflict checks retain scope', ()
     undefined,
   );
 });
+
+import { definition, focus, supportedScope } from './claim-evidence.js';
+test('a standalone definition preserves its sentence and rejects competing definitions', () => {
+  const s = { ...source, text: 'An orbit is a curved path. A comet has a tail.' };
+  assert.deepEqual(definition('What is an orbit?', [s]), [{ source: 1, text: 'An orbit is a curved path.' }]);
+  assert.equal(definition('What is an orbit?', [s, { ...s, id: 2 }]), undefined);
+  assert.equal(
+    definition('What is an orbit?', [{ ...s, text: 'An orbit is not stable unless forced.' }]),
+    undefined,
+  );
+});
+test('period and literal constraints must occur inside the selected evidence', () => {
+  const s = { ...source, text: 'The red team used 13 kg in 2022. The blue team used 16 kg in 2023.' };
+  const c = [{ sourceId: 1, at: 0, ranges: [{ start: 0, end: 32 }] }];
+  assert.equal(supportedScope('How much did the "red team" use in 2022?', c, [s]), true);
+  assert.equal(supportedScope('How much did the "blue team" use in 2022?', c, [s]), false);
+  assert.equal(supportedScope('How much did the "red team" use in 2023?', c, [s]), false);
+});
+test('scope filtering drops tangents and retains conditions', () => {
+  const lines = ['Rain fell.', 'Delta capacity is 48 seats.', 'However, holidays are excluded.'].map(
+    (text) => ({ source: 1, text }),
+  );
+  assert.deepEqual(focus('What is Delta capacity?', lines), lines.slice(1));
+  assert.deepEqual(focus('Explain Delta capacity', lines), lines);
+});
+test('separate reporting bases cannot be silently stitched together', () => {
+  assert.equal(
+    periodAnswer(q, [
+      { ...source, text: source.text.replace('2023', 'Other') },
+      { ...source, recordId: 'b', id: 2, text: source.text.replace('2022', 'Other') },
+    ])?.blocked,
+    true,
+  );
+});
+test('quoted expressions cannot match shuffled tokens', () => {
+  const rows = ['The partner agreement expires.', 'The agreement with a partner expires.'].map((text, i) => ({
+    ...source,
+    text,
+    part: i,
+    embedding: [1, 0],
+  }));
+  assert.deepEqual(
+    hierarchy('When does "partner agreement" expire?', [1, 0], rows, 3).map((r) => r.part),
+    [0],
+  );
+});
+
+import { resolveAlias } from './document-tree.js';
+test('a second hop requires an explicit unique expansion and a matching attribute', () => {
+  const evidence = [{ text: 'Emergency Response Unit (ERU)' }];
+  const link = resolveAlias('What is the ERU budget?', evidence)!;
+  assert.ok(link.match('Emergency Response Unit budget is $40.'));
+  assert.ok(!link.match('Emergency Response Unit staffing.'));
+  assert.equal(
+    resolveAlias('What is the ERU budget?', [...evidence, { text: 'Eastern Rail Union (ERU)' }]),
+    undefined,
+  );
+});

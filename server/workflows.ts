@@ -1,3 +1,4 @@
+import { definition, focus, supportedScope } from './claim-evidence.js';
 import { eventDate } from './document-tree.js';
 import { annualValue, mappedClaims, periodAnswer } from './table-facts.js';
 import { disagreement } from './disagreement.js';
@@ -380,7 +381,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           startedRetrieval = performance.now();
           const ambiguous = queryPlan.needsClarification || needsClarification(question);
           const retrieved = ambiguous ? [] : await retrieval.retrieve(
-            question, viewer.role, 'hybrid', 'all', signal, ms => { embeddingMs = ms; }, current => { stage = current; }, parts, input.spaceId, input.fileId,
+            question, viewer.role, 'hybrid', 'all', signal, ms => { embeddingMs = ms; }, current => { stage = current; }, parts, input.spaceId, input.fileId, ms=>stages.push({name:'Ranking',elapsedMs:Math.round(ms)}),
           );
           retrievalMs = performance.now() - startedRetrieval;
           if (!ambiguous) observe('Document retrieval', startedRetrieval);
@@ -399,9 +400,11 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             : (!incidentContext && !demo ? derivedAnswer(queryPlan.resolved, sources, presentation) : undefined)
               ?? durationComparison(queryPlan.resolved, sources, presentation));
           const scoped = parts.length ? planComponentEvidence(sources, parts) : undefined;
+          const simple = input.fileId && !scoped && !plan.partial && !plan.missingClaim && !plan.conflict && plan.lines.length && queryPlan.resolved===question;
+          if(simple) plan.lines=focus(question,plan.lines);
           const date = input.fileId ? eventDate(queryPlan.resolved, sources) : undefined;
           const packet = !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
-            !scoped?.groups.every(group => group.ids.length) && (date ?? plan.support);
+            !scoped?.groups.every(group => group.ids.length) && (date ?? (simple ? definition(question,sources) : undefined) ?? plan.support);
           if (plan.conflict && !plan.lines.length) {
             answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
           }
@@ -497,7 +500,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           state = 'abstained';
           citations = [];
         }
-        if (input.mode==='private' && state!=='abstained' && !mappedClaims(answer,citations,sources)) {
+        if (input.mode==='private' && state!=='abstained' && (!mappedClaims(answer,citations,sources) || !supportedScope(queryPlan.resolved,citations,sources))) {
           state='abstained'; answer=abstention; citations=[]; coveredParts=0;
         }
         const citedIds = new Set(citations.map(citation => citation.sourceId));

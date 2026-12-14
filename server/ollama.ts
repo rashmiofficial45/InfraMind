@@ -164,7 +164,7 @@ export class Ollama {
     // whitespace and multi-digit IDs. Keep the previous ceiling on large sets.
     const budget = extractive === 'web-lines'
       ? Math.min(32 + 8 * (prompt.match(/^\d+ \[\d+\] /gm)?.length ?? 8), 96)
-      : this.config.maxTokens;
+      : extractive === 'lines' ? Math.min(128,48+8*(prompt.match(/^\d+ \[source /gm)?.length??10)) : this.config.maxTokens;
     return this.post('/api/chat', {
       model: this.config.chat, stream: true, think: false, keep_alive: this.config.keepAlive,
       options: { num_ctx: this.config.context, num_predict: Math.min(budget, this.config.maxTokens), temperature: 0 },

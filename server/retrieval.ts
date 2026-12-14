@@ -97,7 +97,7 @@ export class Retrieval {
 
   async retrieve(query: string, role: Role, strategy: Strategy, corpus: 'all' | 'documents' | 'incidents',
       signal?: AbortSignal, onEmbedding?: (ms: number) => void,
-      onStage?: (stage: 'embedding' | 'retrieval') => void, components: string[] = [], spaceId?: string, fileId?: string): Promise<Evidence[]> {
+      onStage?: (stage: 'embedding' | 'retrieval') => void, components: string[] = [], spaceId?: string, fileId?: string, onRank?: (ms:number)=>void): Promise<Evidence[]> {
     signal?.throwIfAborted();
     let passages = spaceId ? [] as Passage[]
       : role === 'guest' ? await this.visitorPassages(signal)
@@ -147,6 +147,7 @@ export class Retrieval {
     }
     signal?.throwIfAborted();
     passages.push(...historical.map(({ passage }) => passage));
+    const rankStart=performance.now();
     const ranked = spaceId && strategy==='hybrid'
       ? hierarchy(query,vector,passages,this.topK)
       : rank(query, vector, passages, this.topK, strategy);
@@ -165,6 +166,7 @@ export class Retrieval {
       const key = passage.passageId ?? `${passage.kind}:${passage.recordId}:${passage.part}`;
       if (!selected.has(key)) selected.set(key, passage);
     }
+    onRank?.(performance.now()-rankStart);
     return [...selected.values()].slice(0, this.topK).map(({ embedding: _embedding, similarity:_similarity, ...source }, index) => ({
       ...source, id: index + 1,
     }));

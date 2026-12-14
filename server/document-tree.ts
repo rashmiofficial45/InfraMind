@@ -53,7 +53,23 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
       .trim();
     if (compact && compact !== query.trim()) rows = rank(compact, vector, indexed, indexed.length);
   }
+  // One lexical hop through an explicit long form (ACRONYM). Require
+  // matching initials, one unambiguous expansion and the requested attribute.
+  const bridge = resolveAlias(query, rows.slice(0, 4));
+  if (bridge) {
+    const linked = rank(bridge.query, [], indexed, 2, 'keyword').filter((p) => bridge.match(p.text));
+    if (linked.length) {
+      const unique = new Set(rows.map((p) => p.recordId + '|' + p.part));
+      for (const p of linked) if (!unique.has(p.recordId + '|' + p.part)) rows.push(p);
+    }
+  }
   const phrase = /"([^"\n]{3,120})"/.exec(query)?.[1].toLowerCase();
+  if (phrase) {
+    const literal = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').includes(phrase.replace(/\s+/g, ' '));
+    const matches = rows.filter((p) => literal(p.text));
+    if (!matches.length) rows = rank(phrase, vector, indexed, indexed.length).filter((p) => literal(p.text));
+    else rows = matches;
+  }
   const order = (score: (p: (typeof rows)[number]) => number) =>
     new Map([...rows].sort((a, b) => score(b) - score(a)).map((p, i) => [p, 1 / (12 + i)]));
   const lex = order((p) => p.keyword),
@@ -67,6 +83,7 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
   }
   const weight = (p: (typeof rows)[number]) =>
     p.score +
+    (bridge?.match(p.text) ? 0.35 : 0) +
     0.08 * docs.get(p.recordId)! +
     0.1 * sections.get(key(p))! +
     lex.get(p)! +
@@ -88,26 +105,22 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
   const chosen: typeof rows = [];
   const seen = new Set<string>();
   const compare = /\b(compare|contrast|conflict|contradict|both|versions|documents|files)\b/i.test(query);
+  const representatives = new Set<string>();
+  if (compare)
+    for (const p of sorted) {
+      if (representatives.size >= Math.min(k, 3)) break;
+      if (!representatives.has(p.recordId)) {
+        chosen.push(p);
+        representatives.add(p.recordId);
+        seen.add(p.recordId + '|' + p.text);
+      }
+    }
   for (const p of sorted) {
     if (chosen.length === k) break;
-    if (
-      compare &&
-      chosen.length === 1 &&
-      chosen[0].recordId === p.recordId &&
-      sorted.some((r) => r.recordId !== p.recordId)
-    )
-      continue;
     const id = p.recordId + '|' + p.text;
     if (!seen.has(id)) {
       seen.add(id);
       chosen.push(p);
-    }
-  }
-  for (const p of sorted) {
-    if (chosen.length >= k) break;
-    if (!seen.has(p.recordId + '|' + p.text)) {
-      chosen.push(p);
-      seen.add(p.recordId + '|' + p.text);
     }
   }
   return chosen.map(({ originalTitle, ...p }) => ({ ...p, title: originalTitle }));
@@ -121,7 +134,10 @@ export function eventDate(query: string, sources: { id: number; text: string }[]
   const terms = match[1].toLowerCase().split(/\s+/);
   const month = '(?:January|February|March|April|May|June|July|August|September|October|November|December)';
   const day = String.raw`\d{1,2}(?:[–-]\d{1,2})?`;
-  const date = new RegExp(String.raw`\b(?:(?:${month}\s+${day}|${day}\s+${month}),?\s+\d{4}|\d{4}-\d{2}-\d{2})\b`, 'i');
+  const date = new RegExp(
+    String.raw`\b(?:(?:${month}\s+${day}|${day}\s+${month}),?\s+\d{4}|\d{4}-\d{2}-\d{2})\b`,
+    'i',
+  );
   const quotes = sources.flatMap((source) =>
     source.text
       .split(/\n\s*\n/)
@@ -138,4 +154,37 @@ export function eventDate(query: string, sources: { id: number; text: string }[]
       .map((text) => ({ source: source.id, text })),
   );
   return quotes.length === 1 ? quotes : [];
+}
+
+export function resolveAlias(query: string, anchors: { text: string }[]) {
+  const acronym = query.match(/\b[A-Z]{2,6}\b/g);
+  if (acronym?.length !== 1 || query.includes('"')) return;
+  const key = acronym[0];
+  const expansions = new Set<string>();
+  for (const { text } of anchors) {
+    for (const hit of text.matchAll(/((?:[A-Za-z]+[ \t]+){2,6})\(([A-Z]{2,6})\)/g)) {
+      if (hit[2] !== key) continue;
+      const tokens = hit[1].trim().split(/\s+/).slice(-key.length);
+      if (
+        tokens
+          .map((t) => t[0])
+          .join('')
+          .toUpperCase() === key
+      )
+        expansions.add(tokens.join(' ').toLowerCase());
+    }
+  }
+  if (expansions.size !== 1) return;
+  const [name] = expansions;
+  const attrs = query
+    .replace(key, '')
+    .toLowerCase()
+    .match(/[a-z]{4,}/g)
+    ?.filter((t) => !/^(what|which|when|does|from|where|this|that|about|with|give|tell)$/.test(t));
+  if (!attrs?.length) return;
+  return {
+    query: query.replace(key, name),
+    match: (text: string) =>
+      text.toLowerCase().includes(name) && attrs.some((a) => text.toLowerCase().includes(a)),
+  };
 }

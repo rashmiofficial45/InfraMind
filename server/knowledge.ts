@@ -221,14 +221,14 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
     if(paused){
       if(!paused.pendingRevision || paused.indexVersion!==currentIndexVersion || paused.embeddingModel!==embeddingModel || paused.parts!==plan.chunks.length)
         throw new HttpError(409,'The index format changed. Discard the paused upload before retrying.');
-      const saved = SpaceChunk.find({documentId:paused._id,revision}).sort({part:1}).select('part page section text embedding').lean().cursor({batchSize:8});
+      const saved = SpaceChunk.find({documentId:paused._id,revision}).sort({part:1}).select('part page section text embedding embeddingModel').lean().cursor({batchSize:8});
       for await(const chunk of saved){
         signal.throwIfAborted();
         if(resume >= (paused.indexedParts??0)) break;
         const expected=plan.chunks[resume];
         width ??= chunk.embedding?.length;
         if(!expected || chunk.part!==resume+1 || chunk.text!==expected.text || chunk.page!==expected.page ||
-            chunk.section!==expected.section || !width || chunk.embedding?.length!==width || !chunk.embedding.every(Number.isFinite))
+            chunk.section!==expected.section || chunk.embeddingModel!==embeddingModel || !chunk.embedding.some(n=>n!==0) || !width || chunk.embedding?.length!==width || !chunk.embedding.every(Number.isFinite))
           throw new HttpError(409,'Paused index verification failed. Discard this upload before retrying.');
         resume++;
       }
