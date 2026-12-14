@@ -1,0 +1,19 @@
+[
+ {"id":1,"grade":"full","supported":2,"note":"Correct range, repeated support."},
+ {"id":2,"grade":"full","supported":2,"note":"Correct range twice. Two other markers annotate incomplete lead-ins. Denominator emphasis is misleading."},
+ {"id":3,"grade":"partial","supported":3,"note":"Both ranges, missing explicit time attribution in prose."},
+ {"id":4,"grade":"full","supported":0,"note":"Correct name across two fragments. Neither marked span alone gives the full name and vote."},
+ {"id":5,"grade":"refusal","supported":0,"note":"No passages for pronoun follow-up."},
+ {"id":6,"grade":"full","supported":4,"note":"Core timestamp mechanism and proof-of-work details. Exclude two tangents and two broken fragments."},
+ {"id":7,"grade":"full","supported":1,"note":"Both facts in first excerpt. Other references show additional context or a heading."},
+ {"id":8,"grade":"full","supported":1,"note":"Definition in opening block. Unnecessary excerpts about minting and commerce."},
+ {"id":9,"grade":"full","supported":1,"note":"All six in first citation. Extra background does not establish the list."},
+ {"id":10,"grade":"full","supported":1,"note":"All four factors, retained line-break hyphenation."},
+ {"id":11,"grade":"error","supported":0,"note":"Generation reached the 180-second Ollama timeout."},
+ {"id":12,"grade":"refusal","supported":0,"note":"No prior saved turn after the timeout. No result for previous year."},
+ {"id":13,"grade":"incorrect","supported":0,"note":"Isolated date from page 13 does not establish the event or both meeting days."},
+ {"id":14,"grade":"correct refusal","supported":0,"note":"Absent identifier."},
+ {"id":15,"grade":"correct refusal","supported":0,"note":"Absent year."},
+ {"id":16,"grade":"correct refusal","supported":0,"note":"Absent credential."},
+ {"id":17,"grade":"ingestion","supported":0,"note":"600-chunk limit hit before indexing."}
+]

@@ -1,8 +1,12 @@
-# InfraMind AI
+# InfraMind 3.0 · Document intelligence
 
-InfraMind helps engineers investigate incidents by searching runbooks, comparing values and citing the source passage behind an answer. React and TypeScript connect to an Express API, MongoDB and self-hosted Qwen through Ollama.
+**Staging branch** · Upload a PDF to a private space, ask about one file or compare several, then open the cited passages to check the answer. Copilot stays within private evidence even when retrieval fails. Switch between **Standard** and **Structured** without changing the answer or paying for another generation.
 
-**2.0 is live on Oracle.** The [original production review](docs/complex-query-qa.md) found 38 satisfactory responses in 60 turns (63.3%). The updated system splits compound requests, retrieves evidence per requirement and calculates from verified excerpts. It can combine private evidence with an explicitly designated public lookup. Execution details show which steps ran and how long they took.
+[Architecture and practical limits](docs/DOCUMENTS_3.md) · [Oracle staging results](evaluation/documents30/README.md) · [Development](#optional-standalone-development-environment)
+
+### Earlier releases
+
+The following demo and replay describe earlier versions. The live site is separate from this branch.
 
 [Try the guest demo](https://inframind.rashmiranjanparija.in/#explore) · [Five-minute walkthrough](docs/DEMO_GUIDE.md) · [Follow a question through adaptive retrieval](docs/AI_PIPELINE.md) · [Review the evaluation and open release gates](docs/EVALUATION_REPORT.md)
 
@@ -14,11 +18,9 @@ The [v0.1.0 Oracle baseline](docs/releases/v0.1.0/README.md) records the private
 
 For Oracle-only inference, keep these model installation steps on the approved inference host. The controlled tests below require no model installation.
 
-Install Node.js 22+, MongoDB and Ollama. Start MongoDB on loopback. Start Ollama from the Mac app or with `ollama serve` in a separate terminal.
+Use Node.js 22+ and an isolated MongoDB on loopback. For live testing run the server on Oracle with OLLAMA_URL pointing to its existing private Ollama service. Never use production MongoDB for evaluation.
 
 ```sh
-ollama pull qwen3.5:4b-q4_K_M
-ollama pull qwen3-embedding:0.6b
 npm ci
 cp .env.example .env
 chmod 600 .env
@@ -52,7 +54,7 @@ Use synthetic incidents and public documents you may reuse. The workspace does n
 - **Inspectable citations.** New citations open the exact attributed text and show the source page when available. A citation also includes a stable passage ID. Exact attribution gives reviewers a direct way to check relevance and whether a passage answers the question.
 - **Private access by default.** Session tokens are random and stored as hashes with expiry. Passwords are scrypt-hashed. Administrator, operator and viewer actions are enforced on the API. Administrator-only runbooks are filtered from other roles. The browser sends credentials by an HTTP-only same-site cookie. An HTTPS deployment requires an exact `PUBLIC_ORIGIN` and enables secure cookies.
 
-PDF ingestion handles files up to 5 MB and 100 pages. InfraMind preserves recognizable tables, lists, checkboxes and monospaced code as Markdown. With optional local OCR, it can process up to four English pages lacking usable text. The knowledge base reports skipped pages and offers re-indexing when it detects an older index with an available original. Legacy records without retained originals require a fresh upload. Request metrics include outcomes, stage timings and token counts and expire after 30 days.
+PDF ingestion handles files up to 5 MiB and 250 pages, subject to 500,000 characters and 600 chunks. InfraMind preserves recognizable tables, lists, checkboxes and monospaced code as Markdown. With optional local OCR, it can process up to four English pages lacking usable text. The knowledge base reports skipped pages and offers re-indexing when it detects an older index with an available original. Legacy records without retained originals require a fresh upload. Request metrics include outcomes, stage timings and token counts and expire after 30 days.
 
 ## Verification
 
