@@ -107,3 +107,28 @@ export function supportedScope(question: string, citations: Citation[], sources:
     return false;
   return true;
 }
+
+// PDF layout extraction can insert blank lines between every printed line.
+// Join only continuous plain prose. Never flatten formatted blocks or alter
+// the stored passage. The quote reader maps whitespace back to source offsets.
+export function pdfSentences(text: string) {
+  if (!text.includes('\n') || /(?:^|\n)\s*(?:[#>|*+-]|\d+[.)]\s| {4}\S)|[`|<>]|\[.+?\]\(/m.test(text)) return;
+  const lines = text
+    .trim()
+    .split(/\n+/)
+    .map((l) => l.trim());
+  if (
+    !lines.some(
+      (s, i) => i > 0 && lines[i - 1].length >= 36 && !/[.!?:;]$/.test(lines[i - 1]) && /^[a-z\d]/.test(s),
+    )
+  )
+    return;
+  const paragraphs: string[] = [];
+  for (const line of lines) {
+    const prev = paragraphs.at(-1);
+    if (prev && !/[.!?:]$/.test(prev) && prev.length >= 25 && prev.length + line.length < 1500)
+      paragraphs[paragraphs.length - 1] += ' ' + line;
+    else paragraphs.push(line);
+  }
+  return paragraphs.flatMap((p) => p.split(/(?<!\b[A-Z]\.)(?<!\b[a-z]\.[a-z]\.)(?<=[.!?])\s+/));
+}

@@ -1,3 +1,4 @@
+import { pdfSentences } from './claim-evidence.js';
 import { calculate } from './calculation.js';
 import { asksForIdentity, missingClaimEvidence, missingClaimMessage } from './claim-guard.js';
 import { documentSupport } from './evidence25.js';
@@ -181,7 +182,7 @@ function shortCode(text: string) {
 }
 
 function availableExcerpts(sources: Evidence[], limit = 48) {
-  return sources.flatMap(source => (structuredExcerpts(source.text, 1600) ?? splitRunbookEvidence(normalize(source.text)))
+  return sources.flatMap(source => ((source.page ? pdfSentences(source.text) : undefined) ?? structuredExcerpts(source.text, 1600) ?? splitRunbookEvidence(normalize(source.text)))
     .filter(text => (text.length >= 12 || shortCode(text)) && text.length <= 1600 && !modelDirective.test(normalize(text)))
     .map(text => ({ source: source.id, title: source.title, text })))
     .slice(0, limit);

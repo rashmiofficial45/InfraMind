@@ -213,3 +213,24 @@ test('a second hop requires an explicit unique expansion and a matching attribut
     undefined,
   );
 });
+
+import { indexEvidence, readLineSelection } from './grounding.js';
+test('wrapped PDF statements and initials retain exact original source coordinates', () => {
+  const text =
+    'The council maintained its lending range at 3 to\n\n4 percent. Voting against this action was Sam J. Chen.';
+  const pdf = { ...source, page: 3, text };
+  const lines = indexEvidence([pdf]);
+  assert.deepEqual(
+    lines.map((l) => l.text),
+    [
+      'The council maintained its lending range at 3 to 4 percent.',
+      'Voting against this action was Sam J. Chen.',
+    ],
+  );
+  const result = readLineSelection('{"lines":[1]}', lines, [pdf]);
+  assert.equal(result.state, 'answered');
+  if (result.state === 'answered') {
+    const r = result.citations[0].ranges[0];
+    assert.equal(text.slice(r.start, r.end), text.split('. Voting')[0] + '.');
+  }
+});
