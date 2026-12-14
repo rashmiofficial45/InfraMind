@@ -3,7 +3,7 @@ import type { KeyboardEvent } from 'react';
 import {
   Bold, Code, Eye, Italic, List, ListChecks, ListOrdered, Pencil, Quote,
 } from 'lucide-react';
-import { RichText } from './rich-text';
+import { RichText } from './deferred-rich-text';
 import { formatRunbookSelection, toggleRunbookTask } from './runbook-format';
 import type { RunbookFormat } from './runbook-format';
 import './runbook-editor.css';

@@ -9,7 +9,7 @@ import type { SelectedEvidence } from './ui';
 import { Button } from './ui/button';
 import { ChatHistory } from './chat-history';
 import { answerMarkdown, CopyButton } from './answer-actions';
-import { RichText } from './rich-text';
+import { RichText } from './deferred-rich-text';
 
 const prompts = [
   { text: 'High CPU usage', question: 'How do I investigate high CPU on Linux?', icon: Cpu },
@@ -136,6 +136,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
     stickToLatest.current = true;
     let pending: Draft = { question: text, answer: '', sources: [] };
     setDraft(pending);
+    let frame: number | undefined;
     try {
       await streamChat({ question: text, fileId: space && fileId || undefined, mode: 'private', style: 'auto', conversationId: id, spaceId: space?._id, incidentId: incident?._id }, controller.signal, event => {
         if (event.type === 'tool') pending = { ...pending, sources: [], looking:
@@ -158,7 +159,11 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
           setRevision(value => value + 1);
           return;
         }
-        setDraft(pending);
+        // Merge SSE bursts into one render per paint. A final frame always wins.
+        if (frame === undefined) frame = requestAnimationFrame(() => {
+          frame = undefined;
+          setDraft(pending);
+        });
       });
     } catch (error) {
       setSource(null);
@@ -166,6 +171,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
       if (controller.signal.aborted) setNotice('Generation stopped.');
       else setError(describeError(error));
     } finally {
+      if (frame !== undefined) cancelAnimationFrame(frame);
       setDraft(null);
       abort.current = null;
     }

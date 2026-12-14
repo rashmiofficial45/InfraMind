@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { demoQuestions } from '../../shared/demo';
 import type { Evidence, Turn } from '../../shared/contracts';
 import { streamChat } from './api';
-import { RichText } from './rich-text';
+import { RichText } from './deferred-rich-text';
 
 export function ExploreDemo() {
   const [index, choose] = useState(0);

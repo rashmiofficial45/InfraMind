@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { AlertCircle, Check, ChevronRight, FileText, Inbox, Radio, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Citation, Evidence, Health } from '../../shared/contracts';
-import { RichText } from './rich-text';
+import { RichText } from './deferred-rich-text';
 import { Button } from './ui/button';
 
 export function Panel({ title, description, action, className = '', children }:

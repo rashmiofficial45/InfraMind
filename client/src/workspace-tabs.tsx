@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Folders, FolderClosed, FolderPlus, MessageSquareText,
   RotateCw, Sparkles, type LucideIcon } from 'lucide-react';
 import type { SpaceRecord } from '../../shared/contracts';

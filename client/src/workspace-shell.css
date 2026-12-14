@@ -113,10 +113,7 @@
 .workspace-side-head { padding: 0 12px 0 16px; }
 .sidebar-controls { display: flex; align-items: center; }
 .sidebar-controls button[aria-label="Hide sidebar"] { width: 30px; }
-.workspace-brand { display: flex; align-items: center; gap: 9px; font-size: 1.125rem; font-weight: 670; letter-spacing: -.045em; }
-.workspace-brand img { border-radius: 9px; }
 .workspace-side-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 6px 12px 14px; scrollbar-width: thin; }
-.workspace-side-body .nav-group { margin-bottom: 18px; }
 .workspace-tools { margin: -10px 0 13px; }
 .workspace-tools summary {
   list-style: none;
@@ -133,7 +130,7 @@
 .workspace-tools summary:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .workspace-tools[open] summary svg { transform: rotate(180deg); }
 .workspace-tools[open] summary { margin-bottom: 8px; }
-.workspace-side-body .nav-group > span, .chat-list h3 {
+.chat-list h3 {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -144,9 +141,7 @@
   margin: 0 0 5px;
   padding: 0 10px;
 }
-.workspace-side-body .nav-group a { min-height: 38px; font-weight: 500; border-radius: 12px; color: var(--text); }
-.workspace-side-body .nav-group a[aria-current] { color: var(--tint-text); border-color: transparent; }
-.workspace-side-body .nav-group a:not([aria-current]):hover, .workspace-sidebar .btn-ghost:hover, .chat-row:hover {
+.workspace-sidebar .btn-ghost:hover, .chat-row:hover {
   background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .workspace-side-foot { padding: 0 12px; }
@@ -223,8 +218,7 @@ html:has(:is(.workspace-drawer,.chat-options)[open]) { overflow: hidden; }
   .workspace-actions, .workspace-location { gap: 2px; }
   .workspace-topbar { gap: 5px; }
   .workspace-shell .model-pill { font-size: 11px; margin: 0 1px; padding-inline: 6px; }
-  .workspace-side-body .nav-group a,.chat-link { min-height: 42px; }
-  .workspace-side-body .nav-group { margin-bottom: 13px; }
+  .chat-link { min-height: 42px; }
   .chat-options { padding: 16px; }
   .chat-options-foot button { padding-inline: 10px; }
 }

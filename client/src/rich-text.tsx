@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import Markdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
@@ -190,7 +190,7 @@ export function RichText({ structured, text, sources, citations, select, variant
   // A draft preview uses original line numbers so checkbox edits target the right task.
   const activeCitations = select ? citations : undefined;
   const prepared = useMemo(() => prepareCitationText(text, activeCitations), [text, activeCitations]);
-  const markdown = variant === 'document' || variant === 'tool' ? text : restoreLegacyFormatting(prepared.text);
+  const markdown = useMemo(() => variant === 'document' || variant === 'tool' ? text : restoreLegacyFormatting(prepared.text), [variant, text, prepared.text]);
   const editor = variant === 'document' && onToggleTask ? { lines: text.split(/\r\n?|\n/), toggle: onToggleTask } : undefined;
   return <div data-structured={structured} className={`rich-text rich-text--${variant}`}>
     <Citations.Provider value={{ sources, citations, select }}>

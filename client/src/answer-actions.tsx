@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy, TriangleAlert } from 'lucide-react';
 import type { Turn } from '../../shared/contracts';
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ArrowRight, ArrowUpRight, BookOpen, ChartNoAxesCombined, CircleAlert, Cylinder,
-  FileText, Fingerprint, Layers3, LifeBuoy, LockKeyhole, Plus, Radar, RefreshCw, Sparkles, Trash2, Upload,
+  FileText, Layers3, LifeBuoy, LockKeyhole, Plus, Radar, RefreshCw, Sparkles, Trash2, Upload,
 } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import * as m from 'motion/react-m';
@@ -246,8 +246,4 @@ export function Incidents({ account, handoff }: { account: Account; handoff: (it
       </Panel>
     </div>
   </>;
-}
-
-export function AccountBadge({ account }: { account: Account }) {
-  return <span className="badge account-badge"><Fingerprint size={14} /> {account.role === 'admin' ? 'Administrator' : account.role}</span>;
 }

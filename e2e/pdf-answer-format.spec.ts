@@ -144,7 +144,7 @@ test('grounded tables, task lists, numbered and bullet lists, and code retain th
     page.locator('.turn').filter({ has: page.getByText(question, { exact: true }) }).locator('.message-answer');
   for (const { example, source } of replies) {
     await test.step(example.kind, async () => {
-      await page.getByRole('textbox', { name: 'Your question' }).fill(example.question);
+      await page.getByRole('region', { name: 'Copilot conversation' }).getByRole('textbox', { name: 'Your question' }).fill(example.question);
       await page.getByRole('button', { name: 'Send question' }).click();
       const answer = answerFor(example.question);
       await expectFormat(answer, example);
@@ -207,7 +207,7 @@ test('stopping Copilot preserves the question and allows a clean retry', async (
   try {
     await page.goto('/#copilot');
     await signInToTeam(page);
-    const input = page.getByRole('textbox', { name: 'Your question' });
+    const input = page.getByRole('region', { name: 'Copilot conversation' }).getByRole('textbox', { name: 'Your question' });
     await input.fill(question);
     await page.getByRole('button', { name: 'Send question' }).click();
     await generationStarted;

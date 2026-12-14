@@ -142,19 +142,10 @@
 
 .composer-model { grid-column: 1; min-width: 0; gap: 12px; }
 .model-name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.lookup-choice, .lookup-label, .lookup-sources, .lookup-sources a {
+.lookup-label, .lookup-sources, .lookup-sources a {
   display: flex; align-items: center; gap: 7px;
 }
-.lookup-choice {
-  flex: none; padding: 0 9px; border-radius: 18px; background: var(--raised); color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--line); font-weight: 540;
-}
-.workspace-shell .lookup-choice select {
-  padding: 5px 0; width: auto; min-height: 33px; background: transparent; border: 0;
-  cursor: pointer; max-width: min(165px, 39vw); color: inherit; font-size: 13px;
-}
-.lookup-choice svg, .lookup-label svg { width: 16px; height: 16px; color: var(--tint-text); }
-.online-note { color: var(--muted); font-size: 13px; text-align: center; margin-top: 10px; }
+.lookup-label svg { width: 16px; height: 16px; color: var(--tint-text); }
 .lookup-label { flex-wrap: wrap; font-size: 13px; color: var(--tint-text); margin: 6px 0 12px; }
 .lookup-label span { color: var(--muted); }
 .tool-result p { white-space: pre-wrap; line-height: 1.65; overflow-wrap: anywhere; }
@@ -167,7 +158,6 @@
 .lookup-sources svg { flex: none; }
 @media (max-width: 580px) {
   .composer-model .model-name { display: none; }
-  .workspace-shell .lookup-choice select { font-size: 14px; }
 }
 
 /* Keep the reading column quiet and the answer controls visible at every width. */
@@ -241,20 +231,8 @@
 .answer-copy svg { width: 15px; height: 15px; }
 .answer-copy:hover, .answer-copy:focus-visible { background: var(--tint); color: var(--tint-text); }
 .composer-model { gap: 8px; container-type: inline-size; }
-.lookup-choice { min-width: 0; flex: 0 1 auto; }
-.workspace-shell .lookup-choice select { field-sizing: content; min-width: 0; text-overflow: ellipsis; }
-.lookup-choice:focus-within { outline: 2px solid var(--accent); }
 @container (width < 455px) {
   .composer-model .model-name { display: none; }
-  .composer-model .lookup-choice { gap: 4px; padding-inline: 7px; }
-  .workspace-shell .lookup-choice select { font-size: 13px; }
-}
-@container (width < 290px) {
-  .composer-model .lookup-choice svg { display: none; }
-}
-@container (width < 325px) {
-  .composer-model .lookup-choice { flex: 1 1 0; overflow: hidden; }
-  .composer-model .lookup-choice select { width: 100%; }
 }
 @media (pointer: coarse) {
   .answer-copy { min-height: 42px; }

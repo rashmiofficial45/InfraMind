@@ -65,12 +65,6 @@ code { border-radius: 5px; background: var(--raised); padding: 3px 5px; overflow
 .btn-ghost:hover { background: var(--raised); color: var(--text); }
 .btn-danger { background: var(--bad-bg); color: var(--bad); }
 
-.nav-group { margin-bottom: 24px; }
-.nav-group > span { display: block; padding: 0 11px; margin-bottom: 8px; color: var(--muted); font-size: .625rem; font-weight: 760; letter-spacing: .105em; }
-.nav-group a { display: flex; min-height: 43px; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); text-decoration: none; font-weight: 570; }
-.nav-group a:hover { background: var(--raised); color: var(--text); }
-.nav-group a[aria-current="page"] { color: var(--tint-text); background: var(--tint); border-color: color-mix(in srgb, var(--accent) 20%, transparent); font-weight: 700; }
-.nav-arrow { margin-left: auto; }
 .side-foot { display: flex; align-items: center; gap: 9px; padding: 13px 11px; border-top: 1px solid var(--line); }
 .side-foot > div { flex: 1; min-width: 0; }
 .side-foot strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .75rem; }
@@ -239,9 +233,6 @@ th { background: var(--raised); color: var(--muted); font-size: .74rem; }
   .overview-grid, .workspace-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
-  .nav-group { margin-bottom: 8px; }
-  .nav-group a { padding-inline: 7px; }
-  .nav-arrow { display: none; }
   .main-content { padding: 20px 15px 32px; }
   .page-heading { margin-bottom: 15px; }
   .page-heading p { font-size: .83rem; }
