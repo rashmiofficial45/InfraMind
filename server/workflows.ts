@@ -253,6 +253,10 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
     try {
       const direct = input.mode === 'location' || input.mode === 'web';
       const presentation = presentationFor(input.question, input.style);
+      if (input.spaceId && !input.fileId && !presentation.format && presentation.style === 'detailed' &&
+          /\b(?:compare|contrast|contradict|disagree|conflicting)\b/i.test(input.question)) {
+        presentation.format = 'by source';
+      }
       const routeStart = performance.now();
       const tasks = executionPlan(input.question, input.mode);
       const lookup = tasks.mixed || /;\s*(?:web|location):/i.test(input.question) ? undefined : publicLookup(input.question, input.mode);
@@ -341,7 +345,9 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
         }
         const planningStarted = performance.now();
         const history = (existing?.turns ?? []).slice(-4);
-        const recent = history.slice(history.map(turn => Boolean(turn.tool)).lastIndexOf(true) + 1);
+        const recent = history.slice(history.map(turn => Boolean(turn.tool) ||
+          Boolean(input.fileId && !turn.sources.some(source => source.recordId === input.fileId))
+        ).lastIndexOf(true) + 1);
         const queryPlan = planDocumentQuestion(tasks.document, demo ? [...(req.body.history ?? [])] : recent.map(turn => turn.question), input.style);
         const incidentContext = incident ? `\nIncident: ${incident.title} — ${incident.description.slice(0, 700)}` : '';
         const question = queryPlan.resolved + incidentContext;

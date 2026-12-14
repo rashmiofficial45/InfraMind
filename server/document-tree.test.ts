@@ -87,3 +87,12 @@ test('both views retain math, code, tables and clickable citations across stream
     assert.equal(html.includes('<h2>Answer'), structured);
   }
 });
+
+test('short personal follow-ups retrieve the previous identity topic without assistant text', () => {
+  const previous = 'Who led the review?';
+  const plan = (q: string, prior = previous) => planDocumentQuestion(q, [prior], 'auto').resolved;
+  assert.equal(plan('What did they recommend?'), 'What did they recommend?\nPrevious topic: '+previous);
+  assert.equal(plan('Who leads the audit?'), 'Who leads the audit?');
+  assert.equal(plan('Where did she work?', 'Who wrote both reports?'), 'Where did she work?');
+  assert.equal(plan('What did they recommend?', 'When was the review?'), 'What did they recommend?');
+});

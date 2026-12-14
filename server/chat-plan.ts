@@ -12,6 +12,12 @@ export function planDocumentQuestion(original: string, history: string[], style:
 
   const other = /^what about the other one[?.!]*$/i.test(original);
   let resolved = contextualQuery(original, previous);
+  // A short personal pronoun can refer to the answer to a prior identity
+  // question. Retrieve afresh using only the user's words, never the reply.
+  const personFollow = /^(?:and )?(?:what|why|where|when|how|which)\b[^?!;\n]{0,40}\b(?:did|does|do|was|were|is|are|has|have|would) (?:he|she|they)\b/i.test(original);
+  if (personFollow && previous && /^who\b/i.test(previous) && !/\b(?:and|or|both)\b/i.test(previous) && !/[?;]\s*\S/.test(previous)) {
+    resolved = original + '\nPrevious topic: ' + previous.slice(0, 350);
+  }
   if (follow && subject && !/\b(?:and|or|both|it|they|the|this|that)\b/i.test(subject)) {
     resolved = 'What is '+subject+' '+(follow[1] ?? 'schedule')+'?';
   }
