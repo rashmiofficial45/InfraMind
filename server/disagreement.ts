@@ -9,6 +9,20 @@ const scope = (s:string): string[] => (s.toLowerCase().match(qualifiers) ?? []).
 // against the quote itself. A date, filename or retrieval score is not authority.
 export function disagreement(question:string, lines:Candidate[]) {
   const q = question.toLowerCase().replace(/[?.!]$/, '');
+  // Compare only explicit statements of the exact same property and unit.
+  const agreement = /^do (?:both |the )?(?:documents|files|reports|sources) agree (?:on|about) (?:the )?([\p{L}\d -]{3,90})$/u.exec(q);
+  if (agreement) {
+    const facts = lines.flatMap(line => {
+      const fact = /^(?:the )?([\p{L}\d -]{3,90}?) (?:is|equals) ([$€£₹]?)(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(%| (?:USD|EUR|INR|kg|km|ms))?\.?$/iu.exec(line.text.trim());
+      if (!fact || fact[1].toLowerCase() !== agreement[1]) return [];
+      return [{id:line.line, title:line.title, unit:fact[2]+(fact[4]??''), value:Number(fact[3].replaceAll(',',''))}];
+    });
+    if (facts.length >= 2 && facts.length <= maxSelections && new Set(facts.map(f=>f.title)).size > 1 &&
+        new Set(facts.map(f=>f.unit)).size === 1 && new Set(facts.map(f=>f.value)).size > 1) {
+      return {ids:facts.map(f=>f.id),resolved:false,
+        note:'The cited values disagree. Check their reporting dates and scope before choosing a figure.'};
+    }
+  }
   const owner = /^who owns (.+)$/.exec(q);
   const field = /^what is (?:the )?(.+?) (budget|quota|timeout|limit|port|owner|retry budget|retry limit|retention|capacity|version)$/.exec(q);
   const subject = (owner?.[1] ?? field?.[1] ?? '').replace(qualifiers,'').replace(/\s+/g,' ').trim();

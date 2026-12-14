@@ -13,9 +13,15 @@ type Cell = { value: number; unit: string; year: string; source: Evidence; range
 // Restrict arithmetic to an explicitly named row and two unqualified year
 // columns. An em dash, a footnote, a forecast or an ambiguous unit isn't zero.
 export function periodAnswer(question: string, sources: Evidence[]) {
+  const normalized = question
+    .trim()
+    .replace(
+      /\b(?:change|difference) (?:in|of|for) ([\p{L}\d -]{2,70}?) in percentage points (?=from|between)/iu,
+      'percentage point difference in $1 ',
+    );
   const match =
     /^(?:(?:what is|calculate|show) (?:the )?)?(growth rate|percentage change|percentage point difference|change|difference|average|sum|ratio) (?:of|in|for) ([\p{L}\d -]{2,70}?) (?:from|between) ((?:19|20)\d\d) (?:to|and) ((?:19|20)\d\d)[?.!]*$/iu.exec(
-      question.trim(),
+      normalized,
     );
   if (!match || match[3] === match[4]) return;
   const [, operation, label, a, b] = match;

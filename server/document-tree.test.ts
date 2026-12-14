@@ -1,3 +1,4 @@
+import { disagreement } from './disagreement.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eventDate, structurePages, hierarchy } from './document-tree.js';
@@ -130,4 +131,27 @@ test('dates require the requested event in the same paragraph', () => {
     [],
   );
   assert.equal(eventDate('Who attended the annual conference?', []), undefined);
+});
+
+test('percentage point phrasing retains units, conflict checks retain scope', () => {
+  const question = 'What is the change in occupancy in percentage points between 2022 and 2023?';
+  const result = periodAnswer(question, [
+    {
+      ...source,
+      text: source.text.replace('Revenue', 'Occupancy').replace('$1,000', '32%').replace('$1,250', '25%'),
+    },
+  ]);
+  assert.match(result!.text, /-7 percentage points/);
+  const query = 'Do the reports agree on the allocation for West?';
+  const facts = ['The allocation for West is 34 kg.', 'The allocation for West is 29 kg.'].map((text, i) => ({
+    text,
+    line: i + 1,
+    title: String(i),
+  }));
+  assert.equal(disagreement(query, facts)?.resolved, false);
+  assert.equal(disagreement(query.replace('West', 'East'), facts), undefined);
+  assert.equal(
+    disagreement(query, [facts[0], { ...facts[1], text: 'The allocation for West is 29 km.' }]),
+    undefined,
+  );
 });

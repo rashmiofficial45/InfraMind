@@ -255,7 +255,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
       const direct = input.mode === 'location' || input.mode === 'web';
       const presentation = presentationFor(input.question, input.style);
       if (input.spaceId && !input.fileId && !presentation.format && presentation.style === 'detailed' &&
-          /\b(?:compare|contrast|contradict|disagree|conflicting)\b/i.test(input.question)) {
+          /\b(?:compare|contrast|contradict|agree|disagree|conflicting)\b/i.test(input.question)) {
         presentation.format = 'by source';
       }
       const routeStart = performance.now();
