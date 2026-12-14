@@ -442,8 +442,8 @@ async function extractPage(page: PDFPageProxy) {
   return [markdownRows(normal, body, shapes), ...footer.map(row => row.text)].filter(Boolean).join('\n\n');
 }
 
-export async function extractPdfPages(pdf: PDFDocumentProxy, { signal, ocr }: ExtractionOptions = {}) {
-  const pages: PdfPageResult[] = [];
+export async function* pageStream(pdf: PDFDocumentProxy, { signal, ocr }: ExtractionOptions = {}): AsyncGenerator<PdfPageResult> {
+
   const usable = (text: string) => /[\p{L}\p{N}]/u.test(text);
   for (let number = 1; number <= pdf.numPages; number++) {
     signal?.throwIfAborted();
@@ -453,20 +453,24 @@ export async function extractPdfPages(pdf: PDFDocumentProxy, { signal, ocr }: Ex
     finally { page.cleanup(); }
     signal?.throwIfAborted();
     // A folio alone is not a searchable page, even in a partly scanned file.
-    if (usable(text) && !/^(?:page\s*)?\d{1,5}(?:\s*(?:of|\/)\s*\d+)?$/i.test(text.trim())) pages.push({ page: number, text, mode: 'text' });
-    else if (!ocr) pages.push({ page: number, text: '', mode: 'unreadable', warning: 'no-text-layer' });
+    if (usable(text) && !/^(?:page\s*)?\d{1,5}(?:\s*(?:of|\/)\s*\d+)?$/i.test(text.trim())) yield ({ page: number, text, mode: 'text' });
+    else if (!ocr) yield ({ page: number, text: '', mode: 'unreadable', warning: 'no-text-layer' });
     else {
       try {
         const recognized = await ocr(number, signal);
         signal?.throwIfAborted();
-        if (usable(recognized)) pages.push({ page: number, text: recognized, mode: 'ocr' });
-        else pages.push({ page: number, text: '', mode: 'unreadable', warning: 'ocr-empty' });
+        if (usable(recognized)) yield ({ page: number, text: recognized, mode: 'ocr' });
+        else yield ({ page: number, text: '', mode: 'unreadable', warning: 'ocr-empty' });
       } catch {
         signal?.throwIfAborted();
-        pages.push({ page: number, text: '', mode: 'unreadable', warning: 'ocr-failed' });
+        yield ({ page: number, text: '', mode: 'unreadable', warning: 'ocr-failed' });
       }
     }
   }
+}
+export async function extractPdfPages(pdf: PDFDocumentProxy, options: ExtractionOptions = {}) {
+  const pages: PdfPageResult[] = [];
+  for await (const page of pageStream(pdf, options)) pages.push(page);
   return pages;
 }
 

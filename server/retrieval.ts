@@ -46,14 +46,14 @@ export class Retrieval {
         ...(revisions.length ? [{ revision: { $in: revisions } }] : []),
         ...(legacy.length ? [{ revision: null, documentId: { $in: legacy } }] : []),
       ],
-    }).select('documentId revision title part page section text' + (needsVector ? ' embedding' : '')).limit(5001).lean().cursor({batchSize:48});
+    }).select('documentId revision title part page section text' + (needsVector ? ' embedding' : '')).limit(spaceId ? 12001 : 5001).lean().cursor({batchSize:48});
     const active = new Map(docs.map(doc => [String(doc._id), doc.activeRevision ?? null]));
     const counts = new Map<string, number>();
     const passages:Passage[]=[];
     const seen=new Set<string>();
     for await (const chunk of chunks) {
       search?.signal?.throwIfAborted();
-      if(passages.length>=5000) throw new HttpError(422, 'Knowledge search is limited to 5,000 chunks.');
+      if(passages.length >= (spaceId ? 12000 : 5000)) throw new HttpError(422, 'The selected collection exceeds its passage budget.');
       const recordId = String(chunk.documentId);
       if (active.get(recordId) !== (chunk.revision ?? null)) continue;
       const key = recordId+':'+chunk.part;

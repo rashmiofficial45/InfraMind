@@ -194,6 +194,31 @@ test('private spaces isolate files, search and saved chat across signed-in accou
     assert.equal(await Conversation.countDocuments({ spaceId: id }), 0);
   });
 
+  await t.test('a persisted prefix survives restart, stays private and resumes without embedding it again',async()=>{
+    const long=Array.from({length:11},(_,i)=>'# Section '+i+'\nDurable record '+i+' with sufficient details.').join('\n\n');
+    const original=ai.embed;
+    const sizes:number[]=[];
+    ai.embed=async (texts,signal)=>{
+      sizes.push(texts.length);
+      if(sizes.length===2)throw new Error('pause');
+      return original(texts,signal);
+    };
+    try{
+      assert.equal((await call(owner,folder,'POST',upload(long))).status,500);
+      const [job]=await (await call(owner,folder+'/progress')).json();
+      assert.equal(job.indexedParts,8);
+      assert.equal(job.status,'paused');
+      assert.equal((await (await call(owner,folder)).json()).length,1);
+      await SpaceFile.updateOne({_id:job._id},{status:'indexing'});
+      await reconcileDocuments();
+      assert.equal((await call(other,folder+'/'+job._id,'DELETE')).status,404);
+      const resumed=await call(owner,folder,'POST',upload(long));
+      assert.equal(resumed.status,201);
+      assert.deepEqual(sizes,[8,3,3]);
+      assert.equal(await SpaceChunk.countDocuments({documentId:job._id}),11);
+      assert.equal((await call(owner,folder+'/'+job._id,'DELETE')).status,204);
+    }finally{ai.embed=original;}
+  });
   await t.test('file selection is restricted to active files in the requested space',async()=>{
     const document=await SpaceFile.findOne({spaceId:separate,status:'ready'}).lean();
     assert.ok(document);

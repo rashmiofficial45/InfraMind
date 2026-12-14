@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import { getDocumentProxy } from 'unpdf';
 import { HttpError } from './config.js';
-import { extractPdfPages } from './pdf-layout.js';
+import { pageStream } from './pdf-layout.js';
 import { pdfOcr } from './pdf-ocr.js';
 import { structurePages, type IndexedBlock } from './document-tree.js';
 
-export const currentIndexVersion = 2;
+export const currentIndexVersion = 3;
 
 export interface DocumentSource {
   kind: 'text' | 'pdf';
@@ -58,20 +58,22 @@ export async function prepareIndex(source: DocumentSource, signal?: AbortSignal)
     try {
       const pdf = await getDocumentProxy(new Uint8Array(source.bytes), { useWasm: false });
       try {
-        if (pdf.numPages > 250) throw new HttpError(413, 'PDFs may contain up to 250 pages.');
+        if (pdf.numPages > 750) throw new HttpError(413, 'PDFs may contain up to 750 pages.');
         signal?.throwIfAborted();
         const ocr = pdfOcr(source.bytes);
-        const pages = await extractPdfPages(pdf, { signal, ocr });
-        if (pages.reduce((size, page) => size + page.text.length, 0) > 500_000) {
-          throw new HttpError(413, 'Extracted text exceeds 500,000 characters.');
+        // Materialize only bounded passage text, never the whole PDF layout.
+        const path: string[] = [];
+        let characters = 0;
+        plan = { chunks: [], pages: pdf.numPages, ocrEnabled: Boolean(ocr), ocrPages: 0, unindexedPages: [] };
+        for await (const page of pageStream(pdf, { signal, ocr })) {
+          characters += page.text.length;
+          if (characters > 3_000_000) throw new HttpError(413, 'PDF exceeds 3 million extracted characters. Split it by chapter.');
+          if(page.mode === 'ocr') plan.ocrPages!++;
+          const batch = structurePages([page], path);
+          if(!batch.length) plan.unindexedPages!.push(page.page);
+          if (plan.chunks.length + batch.length > 12000) throw new HttpError(413,'Split this PDF into smaller sections (12,000 passage space budget).');
+          for(const item of batch) plan.chunks.push(item);
         }
-        plan = {
-          chunks: structurePages(pages),
-          pages: pdf.numPages,
-          ocrEnabled: Boolean(ocr),
-          ocrPages: pages.filter(page => page.mode === 'ocr').length,
-          unindexedPages: pages.filter(page => page.mode === 'unreadable').map(page => page.page),
-        };
       } finally { await pdf.loadingTask.destroy(); }
     } catch (error) {
       signal?.throwIfAborted();
@@ -84,6 +86,6 @@ export async function prepareIndex(source: DocumentSource, signal?: AbortSignal)
     if (source.kind === 'pdf') throw new HttpError(422, 'The PDF contains no usable text. Upload a searchable copy or enable OCR on the server.');
     throw new HttpError(400, 'No extractable text found.');
   }
-  if (plan.chunks.length > 600) throw new HttpError(413, 'Document exceeds the 600-chunk limit.');
+  if (plan.chunks.length > 12000) throw new HttpError(413, 'Document exceeds the 12,000-chunk limit.');
   return plan;
 }

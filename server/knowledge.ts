@@ -118,6 +118,9 @@ export async function reconcileDocuments() {
 
 async function reconcile(Document: typeof TeamDocument, Chunk: typeof TeamChunk) {
   // The single web process owns in-flight jobs. On restart, a ready document retains its active revision.
+  if (Document === SpaceFile) await SpaceFile.updateMany({
+    status:'indexing',pendingRevision:{$exists:true},indexedParts:{$gt:0}
+  },{$set:{status:'paused'}});
   for await (const doc of Document.find({ status: { $in: ['indexing', 'deleting'] } }).select('_id status').cursor()) {
     await Chunk.deleteMany({ documentId: doc._id });
     await Document.deleteOne({ _id: doc._id, status: doc.status });
@@ -149,17 +152,17 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
   }
 
   async function checkCapacity(spaceId: string, parts: number, replacing?: string) {
-    const docs = await SpaceFile.find({ spaceId, status: 'ready', ...(replacing && { _id: { $ne: replacing } }) })
+    const docs = await SpaceFile.find({ spaceId, status: { $in:['ready','paused'] }, ...(replacing && { _id: { $ne: replacing } }) })
       .select('parts').lean();
-    if (docs.reduce((sum, file) => sum + file.parts, parts) > 5000) {
-      throw new HttpError(422, 'This space would exceed 5,000 passages. Create a new space or remove a file.');
+    if (docs.reduce((sum, file) => sum + file.parts, parts) > 12000) {
+      throw new HttpError(422, 'This space would exceed 12,000 passages. Create a new space or remove a file.');
     }
   }
 
   async function writeChunks(doc: Pick<StoredDocument, '_id' | 'title'>, revision: string, plan: IndexPlan,
-    signal: AbortSignal, timing: IndexTiming, advance?: (completed: number) => Promise<void>) {
-    let dimensions: number | undefined;
-    for (let offset = 0; offset < plan.chunks.length; offset += 8) {
+    signal: AbortSignal, timing: IndexTiming, advance?: (completed: number) => Promise<void>, resume = 0, width?:number) {
+    let dimensions = width;
+    for (let offset = resume; offset < plan.chunks.length; offset += 8) {
       const batch = plan.chunks.slice(offset, offset + 8);
       timing.stage = 'embedding';
       const started = performance.now();
@@ -195,6 +198,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
     const previous = await Document.findOne({ sourceDigest: digest, visibility, ...(spaceId && { spaceId }), status: 'ready' }).select(recordFields);
     if (previous) return { created: false, record: documentRecord(previous, embeddingModel) };
 
+    const paused = spaceId ? await SpaceFile.findOne({spaceId,sourceDigest:digest,status:'paused'}).lean() : null;
     if (spaceId) {
       // The single inference queue serializes capacity checks with writes and deletion.
       const space = await Space.findById(spaceId).select('ownerId').lean();
@@ -204,32 +208,55 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
         { $match: { spaceId: { $in: ids } } },
         { $group: { _id: null, bytes: { $sum: { $binarySize: '$sourceBytes' } } } },
       ]);
-      if ((used?.bytes ?? 0) + source.bytes.length > 250 * 1024 * 1024) {
+      if (!paused && (used?.bytes ?? 0) + source.bytes.length > 250 * 1024 * 1024) {
         throw new HttpError(413, 'Your spaces have a combined 250 MB file limit. Remove a file to make room.');
       }
     }
     const plan = await parseSource(source, signal, timing);
-    if (spaceId) await checkCapacity(spaceId, plan.chunks.length);
-    const revision = randomUUID();
+    if (spaceId) await checkCapacity(spaceId, plan.chunks.length, paused?._id.toString());
+    else if(plan.chunks.length>5000) throw new HttpError(413,'The team index cannot fit this document.');
+    const revision = paused?.pendingRevision ?? randomUUID();
+    let resume = 0;
+    let width: number|undefined;
+    if(paused){
+      if(!paused.pendingRevision || paused.indexVersion!==currentIndexVersion || paused.embeddingModel!==embeddingModel || paused.parts!==plan.chunks.length)
+        throw new HttpError(409,'The index format changed. Discard the paused upload before retrying.');
+      const saved = SpaceChunk.find({documentId:paused._id,revision}).sort({part:1}).select('part page section text embedding').lean().cursor({batchSize:8});
+      for await(const chunk of saved){
+        signal.throwIfAborted();
+        if(resume >= (paused.indexedParts??0)) break;
+        const expected=plan.chunks[resume];
+        width ??= chunk.embedding?.length;
+        if(!expected || chunk.part!==resume+1 || chunk.text!==expected.text || chunk.page!==expected.page ||
+            chunk.section!==expected.section || !width || chunk.embedding?.length!==width || !chunk.embedding.every(Number.isFinite))
+          throw new HttpError(409,'Paused index verification failed. Discard this upload before retrying.');
+        resume++;
+      }
+      if(resume!==paused.indexedParts) throw new HttpError(409,'Incomplete checkpoint. Discard this upload before retrying.');
+      await SpaceChunk.deleteMany({documentId:paused._id,revision,part:{$gt:resume}});
+    }
     timing.stage = 'persistence';
-    const doc = await Document.create({
+    const doc = paused ? await Document.findOneAndUpdate({_id:paused._id,status:'paused'},{$set:{status:'indexing'}},{new:true}) : await Document.create({
+      ...(spaceId && {pendingRevision:revision,indexVersion:currentIndexVersion,pages:plan.pages,unindexedPages:plan.unindexedPages}),
       title, spaceId, parts: plan.chunks.length, status: 'indexing', embeddingModel, visibility, sampleKey,
       sourceKind: source.kind, sourceBytes: source.bytes, sourceDigest: digest,
     });
+    if(!doc) throw new HttpError(409,'Upload changed during resume.');
     try {
-      progress?.(0, plan.chunks.length);
+      progress?.(resume, plan.chunks.length);
       await writeChunks(doc, revision, plan, signal, timing, spaceId ? async completed => {
-        await Document.updateOne({_id:doc._id,status:'indexing'},{$set:{indexedParts:completed}});
+        await Document.updateOne({_id:doc._id,status:'indexing'},{$set:{indexedParts:completed,indexedPage:plan.chunks[completed-1]?.page}});
         progress?.(completed, plan.chunks.length);
-      } : undefined);
+      } : undefined,resume,width);
       signal.throwIfAborted();
       const published = await Document.findOneAndUpdate({ _id: doc._id, status: 'indexing' }, {
-        $set: { ...publishedFields(plan, revision), status: 'ready' }, $unset:{indexedParts:1},
+        $set: { ...publishedFields(plan, revision), status: 'ready' }, $unset:{indexedParts:1,pendingRevision:1,indexedPage:1},
       }, { new: true }).select(recordFields);
       if (!published) throw new HttpError(409, 'The document changed during indexing. Upload it again.');
       return { created: true, record: documentRecord(published, embeddingModel) };
     } catch (error) {
       // A write can be acknowledged late. Remove incomplete uploads only if the ready state was not published.
+      if(spaceId) await Document.updateOne({_id:doc._id,status:'indexing',indexedParts:{$gt:0}},{$set:{status:'paused'}});
       const abandoned = await Document.updateOne({ _id: doc._id, status: 'indexing' }, { status: 'deleting' });
       if (abandoned.modifiedCount) {
         await Chunk.deleteMany({ documentId: doc._id, revision });
@@ -247,7 +274,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
   });
 
   if(personal) router.get('/progress', async (_req,res)=>{
-    const jobs=await Document.find({spaceId:res.locals.spaceId,status:'indexing'}).select('title parts indexedParts').lean();
+    const jobs=await Document.find({spaceId:res.locals.spaceId,status:{$in:['indexing','paused']}}).select('title parts indexedParts indexedPage pages status unindexedPages').lean();
     res.json(jobs);
   });
 
@@ -384,7 +411,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
     const id = parse(objectId, req.params.id);
     await useRequestSignal(res, signal => ai.exclusive(async () => {
       const viewer = await authenticate(req);
-      const filter = { _id: id, status: 'ready', ...await scope(res, viewer) };
+      const filter = { _id: id, status: personal ? {$in:['ready','paused']} : 'ready', ...await scope(res, viewer) };
       signal.throwIfAborted();
       const doc = await Document.findOneAndUpdate({ ...filter, reindex: null }, { status: 'deleting' });
       if (!doc) {

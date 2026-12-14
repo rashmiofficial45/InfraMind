@@ -15,6 +15,21 @@ function FileQueue({ path, offline, ready }: { path: string; offline: boolean; r
   const running = useRef<AbortController | null>(null);
   const [batch, setBatch] = useState<Pending[]>([]);
   const [busy, setBusy] = useState(false);
+  type Job = {_id:string;title:string;indexedParts:number;parts:number;indexedPage?:number;status:string};
+  const [paused,setPaused] = useState<Job[]>([]);
+  const [error,setError] = useState('');
+  useEffect(()=>{
+    const request=new AbortController();
+    if(!busy) api<Job[]>(path+'/progress',{signal:request.signal}).then(jobs=>{
+      if(!request.signal.aborted) setPaused(jobs.filter(j=>j.status==='paused'));
+    }).catch(()=>{});
+    return ()=>request.abort();
+  },[path,busy]);
+  async function discard(job:Job){
+    if(!window.confirm('Discard the saved upload for '+job.title+'?'))return;
+    try{await api(path+'/'+job._id,{method:'DELETE'}); setPaused(list=>list.filter(j=>j._id!==job._id));}
+    catch(e){setError(describeError(e));}
+  }
   const [over, setOver] = useState(false);
   useEffect(() => () => running.current?.abort(), []);
 
@@ -71,6 +86,12 @@ function FileQueue({ path, offline, ready }: { path: string; offline: boolean; r
   }
 
   return <>
+    {error && <p role="alert">{error}</p>}
+    {!busy && paused.map(job=><div key={job._id} className="space-note">
+      <strong>{job.title} · Paused</strong> · {job.indexedParts}/{job.parts} passages
+      {job.indexedPage ? ' · last passage on page '+job.indexedPage : ''}. Upload the same file to resume.
+      <Button variant="outline" size="sm" onClick={()=>void discard(job)}>Discard</Button>
+    </div>)}
     <div className="space-drop" data-over={over} onDragOver={event => {
       event.preventDefault();
       if (!busy && !offline) setOver(true);
@@ -78,7 +99,7 @@ function FileQueue({ path, offline, ready }: { path: string; offline: boolean; r
       onDrop={event => { event.preventDefault(); setOver(false); void upload([...event.dataTransfer.files]); }}>
       <div className="space-upload-icon"><CloudUpload size={23}/></div>
       <div><strong>{busy ? 'Keep this space open while indexing' : 'Drop files here'}</strong>
-        <p>PDF, MD, TXT, CSV, LOG or JSON · 5 MiB per file · up to 250 PDF pages and 600 passages</p></div>
+        <p>PDF, MD, TXT, CSV, LOG or JSON · 5 MiB per file · up to 750 PDF pages · 12,000 passages per space</p></div>
       <input ref={picker} hidden multiple type="file" aria-label="Choose files to index" accept={accepted}
         onChange={event => { void upload(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
       {busy ? <Button variant="outline" onClick={() => running.current?.abort()}>Stop uploads</Button>

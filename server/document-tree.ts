@@ -3,8 +3,7 @@ import { chunkRunbook, rank, type Passage } from './rag.js';
 export type IndexedBlock = { text: string; section?: string; page?: number };
 
 // Section names are retrieval metadata only. They never become quoted source text.
-export function structurePages(pages: { text: string; page?: number }[]) {
-  const path: string[] = [];
+export function structurePages(pages: { text: string; page?: number }[], path: string[] = []) {
   const chunks: IndexedBlock[] = [];
   for (const { page, text } of pages) {
     if (!text.trim()) {
