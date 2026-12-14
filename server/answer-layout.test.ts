@@ -270,3 +270,10 @@ test('mixed Markdown keeps its citations across every answer style, starting blo
     }
   }
 });
+
+test('emphasis never draws attention to just the denominator or final digits of a quantity', () => {
+  for (const amount of ['6-5/8 percent', '3/8 percent', '1,500 seconds']) {
+    const {html} = render('The threshold is ' + amount + '.', 'What is the threshold?');
+    assert.ok(html.includes('<strong>' + amount + '</strong>'), html);
+  }
+});

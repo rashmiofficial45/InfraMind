@@ -199,3 +199,18 @@ test('a marked vector box is not mislabeled as an unchecked task', async () => {
   assert.match(result, /Retain the marked item as text\./);
   assert.match(result, /Retain the compound marked item as text\./);
 });
+
+test('split period headers stay attached to right-aligned values and superscript labels', async () => {
+  const commands = [
+    line('Three Months Ended', 168, 700), line('Six Months Ended', 373, 700),
+    ...[170, 270, 370, 470].flatMap((x, i) =>
+      [line('March 31,', x - 24, 683), line(String(2025 - i % 2), x - 12, 671)]),
+    line('Income', 30, 654), line('1', 70, 657, 'F1', 7),
+    ...[170, 270, 370, 470].map((x,i) => line(String(1200+i),x-5,654)),
+    line('Costs', 30, 638), ...[170, 270, 370, 470].map((x,i) => line(String(600+i),x,638)),
+  ];
+  const text = await extract(commands);
+  assert.match(text,/Three Months Ended March 31, 2025 .*Six Months Ended March 31, 2025/);
+  assert.match(text,/Income\s*1 \| 1200 \| 1201 \| 1202 \| 1203/);
+  assert.doesNotMatch(await extract(commands.slice(0,-1)), /\| ---/);
+});

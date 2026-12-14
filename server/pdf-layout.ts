@@ -135,6 +135,62 @@ async function pageShapes(page: PDFPageProxy, basis: number[]): Promise<Shape[]>
   return shapes;
 }
 
+// Some statements write one text object per date, then right-align the
+// amounts. Reconstruct only when each date has an unambiguous period and
+// each amount has its own column. Never infer a missing value or a unit.
+function periodGrid(rows: Row[], start: number) {
+  const groups = rows[start].cells;
+  if (groups.length < 2 || groups.length > 6 ||
+      !groups.every(label => /\b(?:months?|weeks?|years?|quarters?) ended$/i.test(label))) return;
+  const first = rows[start];
+  const dates: { label: string; center: number }[] = [];
+  let i = start + 1;
+  while (i + 1 < rows.length && dates.length < 12) {
+    const day = rows[i], year = rows[i + 1];
+    if (!/^[A-Za-z]{3,10} \d{1,2},?$/.test(day.text) || !/^(19|20)\d\d$/.test(year.text)) break;
+    const center = (day.x + day.right) / 2;
+    if (Math.abs(center - (year.x + year.right) / 2) > alignment ||
+        day.y <= year.y || day.y - year.y > first.size * 2 ||
+        day.y >= first.y || first.y - day.y > first.size * 3 ||
+        (dates.length && center - dates[dates.length - 1].center < first.size * 4)) return;
+    dates.push({ label: day.text + ' ' + year.text, center });
+    i += 2;
+  }
+  const width = dates.length / groups.length;
+  if (width < 2 || !Number.isInteger(width)) return;
+  for (let g = 0; g < groups.length; g++) {
+    const center = (dates[g * width].center + dates[(g + 1) * width - 1].center) / 2;
+    const spans = first.spans.filter(s => s.x >= first.columns[g] && s.x < (first.columns[g + 1] ?? Infinity));
+    if (Math.abs(center - (spans[0].x + spans[spans.length - 1].right) / 2) > first.size) return;
+  }
+  const headers = dates.map((d, j) => groups[Math.floor(j / width)] + ' ' + d.label);
+  if (new Set(headers).size !== headers.length) return;
+  const grid = [['', ...headers], headers.concat('').map(() => '---')];
+  let dataRows = 0;
+  const half = Math.min(...dates.slice(1).map((d, j) => d.center - dates[j].center)) / 2;
+  while (i < rows.length) {
+    const line = rows[i];
+    if (line.y >= rows[i - 1].y || rows[i - 1].y - line.y > first.size * 3) break;
+    const spans = [...line.spans];
+    let next = i + 1;
+    // Superscripts may split the label and the amounts across text rows.
+    while (next < rows.length && Math.abs(rows[next].y - line.y) <= first.size * .45 &&
+           rows[next].x >= spans[spans.length - 1].right - 1) spans.push(...rows[next++].spans);
+    const label = spans.filter(s => s.right < dates[0].center - half);
+    if (!label.length || !/\p{L}/u.test(label[0].text)) break;
+    const values = dates.map(d => spans.filter(s => Math.abs((s.x + s.right) / 2 - d.center) < half));
+    if (label.length + values.flat().length !== spans.length) break;
+    const cells = values.map(v => v.length ? joinSpans(v) : '');
+    const name = joinSpans(label);
+    if (cells.every(c => /^[$€£₹]?\s*(?:\(?-?[\d,.]+%?\)?|[—–-])$/.test(c))) dataRows++;
+    else if (!(name.endsWith(':') && cells.every(c => !c))) break;
+    grid.push([name, ...cells]);
+    i = next;
+  }
+  if (dataRows < 2) return;
+  return { end: i, text: grid.map(r => '| ' + r.map(c => c.replaceAll('|', '\\|')).join(' | ') + ' |').join('\n') };
+}
+
 function tableEnd(rows: Row[], start: number, shapes: Shape[]) {
   const first = rows[start];
   if (first.cells.length < 2 || first.cells.length > 12 || first.cells.some(cell => cell.length > 80)) return start;
@@ -275,6 +331,13 @@ function markdownRows(rows: Row[], bodySize: number, shapes: Shape[]) {
   const listLevels: { x: number; width: number }[] = [];
   for (let index = 0; index < rows.length;) {
     const row = rows[index];
+    const grid = periodGrid(rows, index);
+    if (grid) {
+      markdown.push(grid.text);
+      previousKind = 'table';
+      index = grid.end;
+      continue;
+    }
     const end = tableEnd(rows, index, shapes);
     if (end > index) {
       markdown.push(renderTable(rows.slice(index, end)));

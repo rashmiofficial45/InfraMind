@@ -52,7 +52,7 @@ const label = /^([\p{L}\d][\p{L}\d /-]{1,38}):\s+/u;
 const warning = /^(?:note|important|caution|warning|remember|tip)\s*:/i;
 const background = /^(?:[^.!?\n]{1,50})\s+(?:is|are|means|refers to|requires|allows)\s/i;
 const verification = /^(?:verify|confirm|validate|make sure|ensure)\b/i;
-const number = /\b\d+(?:\.\d+)?(?:\s+(?:seconds?|minutes?|hours?|days?|milliseconds?|ms|[KMG]i?B|percent)\b|%)/i;
+const number = /(?<![\d,./])\b(?:\d+[ -])?\d+(?:,\d{3})*(?:\.\d+|\/\d+)?(?:\s+(?:seconds?|minutes?|hours?|days?|milliseconds?|ms|[KMG]i?B|percent)\b|%)/i;
 
 function emphasis(text: string) {
   if (/[`*_<>[\]\\]/.test(text) || text.includes('\n')) return text;
