@@ -254,9 +254,12 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
     try {
       const direct = input.mode === 'location' || input.mode === 'web';
       const presentation = presentationFor(input.question, input.style);
+      // Layout is applied only when assembling validated quotes. Passing it
+      // to the model can change which comparison operands are selected.
+      const layout = {...presentation};
       if (input.spaceId && !input.fileId && !presentation.format && presentation.style === 'detailed' &&
           /\b(?:compare|contrast|contradict|agree|disagree|conflicting)\b/i.test(input.question)) {
-        presentation.format = 'by source';
+        layout.format = 'by source';
       }
       const routeStart = performance.now();
       const tasks = executionPlan(input.question, input.mode);
@@ -415,7 +418,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             stage = 'validation';
             const validationStarted = performance.now();
             const selected = readSelection(JSON.stringify({ state: 'answered', quotes: packet }),
-              sources, presentation.format, presentation);
+              sources, layout.format, layout);
             observe('Citation verification and rendering', validationStarted);
             if (selected.state === 'answered') {
               answer = selected.text + (plan.missingClaim ? '\n\n' + plan.missingClaim : '');
@@ -458,9 +461,9 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             }
             stage = 'validation';
             const validationStarted = performance.now();
-            const coverage = scoped && readComponentSelection(proposal, scoped, sources, presentation);
-            const grouped = groups && readGroupedSelection(proposal, groups, plan.lines, sources, plan.question, presentation);
-            const checked = coverage?.selection ?? grouped?.selection ?? readLineSelection(proposal, plan.lines, sources, format, plan.question, presentation);
+            const coverage = scoped && readComponentSelection(proposal, scoped, sources, layout);
+            const grouped = groups && readGroupedSelection(proposal, groups, plan.lines, sources, plan.question, layout);
+            const checked = coverage?.selection ?? grouped?.selection ?? readLineSelection(proposal, plan.lines, sources, layout.format, plan.question, layout);
             const missing = coverage?.missing ?? grouped?.missing;
             if (fields && checked.state === 'answered') coveredParts = requestedParts;
             observe('Citation verification and rendering', validationStarted);
