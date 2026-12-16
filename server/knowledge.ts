@@ -19,7 +19,7 @@ import { runbooks } from './samples.js';
 
 export function visibleDocuments(role: Role) {
   if (role === 'guest') return { _id: { $in: [] } };
-  return role === 'admin' ? {} : { visibility: { $ne: 'admin' } };
+  return role === 'admin' ? {} : { visibility: { $ne: 'admin' as const } };
 }
 
 const docInput = z.object({
@@ -341,7 +341,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       let added = 0;
       for (const sample of runbooks) {
         signal.throwIfAborted();
-        const existing = await Document.exists({ status: 'ready', visibility: { $ne: 'admin' }, sampleKey: sample.key });
+        const existing = await Document.exists({ status: 'ready', visibility: { $ne: 'admin' as const }, sampleKey: sample.key });
         if (existing) continue;
         const result = await ingest(sample.title, textSource(sample.text), 'workspace', signal, timing, sample.key);
         if (result.created) added++;
@@ -359,7 +359,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       timing.queueMs = performance.now() - queued;
       timing.stage = 'persistence';
       const viewer = await authenticate(req);
-      const filter = { _id: id, status: 'ready', ...await scope(res, viewer) };
+      const filter = { _id: id, status: 'ready' as const, ...await scope(res, viewer) };
       const current = await Document.findOne(filter).select('+sourceBytes');
       if (!current) throw new HttpError(404, 'Document not found.');
       if (current.reindex) throw new HttpError(409, 'Re-indexing is already in progress for this document.');
@@ -415,7 +415,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
     const id = parse(objectId, req.params.id);
     await useRequestSignal(res, signal => ai.exclusive(async () => {
       const viewer = await authenticate(req);
-      const filter = { _id: id, status: personal ? {$in:['ready','paused']} : 'ready', ...await scope(res, viewer) };
+      const filter = { _id: id, status: personal ? {$in:['ready','paused'] as ('ready'|'paused')[]} : 'ready' as const, ...await scope(res, viewer) };
       signal.throwIfAborted();
       const doc = await Document.findOneAndUpdate({ ...filter, reindex: null }, { status: 'deleting' });
       if (!doc) {

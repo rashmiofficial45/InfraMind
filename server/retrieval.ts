@@ -33,7 +33,7 @@ export class Retrieval {
     const Chunk = spaceId ? SpaceChunk : TeamChunk;
     const needsVector = strategy !== 'keyword';
     const eligible = {
-      status: 'ready', ...(spaceId ? { spaceId } : visibleDocuments(role)), ...(needsVector ? { embeddingModel: this.model } : {}),
+      status: 'ready' as const, ...(spaceId ? { spaceId } : visibleDocuments(role)), ...(needsVector ? { embeddingModel: this.model } : {}),
       ...(ids ? { _id: { $in: ids } } : {}),
     };
     const docs = await Document.find(eligible).select('_id activeRevision parts').lean();
