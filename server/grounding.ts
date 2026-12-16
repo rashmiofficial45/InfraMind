@@ -1,4 +1,4 @@
-import { pdfSentences, pdfSupport } from './claim-evidence.js';
+import { explicitPair, pdfSentences, pdfSupport } from './claim-evidence.js';
 import { calculate } from './calculation.js';
 import { asksForIdentity, missingClaimEvidence, missingClaimMessage } from './claim-guard.js';
 import { documentSupport } from './evidence25.js';
@@ -630,4 +630,66 @@ export function durationComparison(question: string, sources: Evidence[], presen
   const summary = difference === 0 ? 'The durations are equal.' : label + ' has the ' +
     (winner === shorter ? 'shorter' : 'longer') + ' duration by ' + quantity + ' ' + noun + '.';
   return { ...selected, text: selected.text + '\n\n' + summary };
+}
+
+export function exactPassages(question: string, sources: Evidence[]) {
+  const plain = (text: string) => normalize(text).toLowerCase();
+  const pair = explicitPair(question);
+  const day = /^on (\w+day)\b/i.exec(question)?.[1];
+  const location = /\b(bay|platform|gate|terminal|dock)s?\b/i.exec(question)?.[1];
+  const schedule = location && /\b(?:times?|when)\b/i.test(question);
+  const code = /^For ([A-Z]+-?\d+), /i.exec(question)?.[1];
+  const responsibility = /^who (?:is responsible for|owns) (?:the )?([a-z -]{3,60})\??$/i.exec(question);
+  if (!schedule && !pair && !code && !responsibility) return;
+  const lines = indexEvidence(sources);
+  const quote = ({ source, text }: (typeof lines)[number]) => ({ source, text });
+  if (responsibility && !/\b(?:and|or|it|that|this)\b/i.test(responsibility[1])) {
+    const field = plain(responsibility[1]);
+    const mentions = lines.filter(l => plain(l.text).includes(field));
+    if (mentions.length !== 1) return;
+    const statement = plain(mentions[0].text).replace(/^the /, '');
+    if (statement.startsWith(field + ' owner is ') && /[a-z][.!]$/.test(statement) &&
+        !/\b(?:not|unknown|unassigned|pending|unless|except|former|if|tbd)\b/.test(statement))
+      return mentions.map(quote);
+    return;
+  }
+  if (code && /\breset\b/i.test(question)) {
+    const actions = lines.filter((l) => new RegExp('^For [a-z ]*\\b' + code + ',', 'i').test(l.text));
+    if (actions.length !== 1) return;
+    const action = actions[0],
+      rule = lines[action.line];
+    if (rule?.source === action.source && /^do not reset\b.+\buntil\b/i.test(rule.text))
+      return [action, rule].map(quote);
+    return;
+  }
+  if (/\b(?:why|except|unless|excluding|instead|only|calculate)\b|\d/i.test(question)) return;
+  const terms =
+    plain(pair?.[1] ?? question)
+      .match(/[a-z]+/g)
+      ?.filter((t) => !/^(?:the|and|for|does|its|it|use|when|which|leave|departure|times?)$/.test(t)) ?? [];
+  const matches = lines.filter((l) => {
+    if (!/\d/.test(l.text) || /\b(?:except|unless|instead|cancelled|formerly)\b/i.test(l.text)) return;
+    if (/\btimes?\b/i.test(question) && !/\b\d{1,2}:\d{2}\b/.test(l.text)) return false;
+    if (
+      schedule &&
+      (!/\b\d{1,2}:\d{2}\b/.test(l.text) || !new RegExp('\\b' + location + ' \\w+', 'i').test(l.text))
+    )
+      return false;
+    if (day) return plain(l.text).startsWith(plain(day) + ' ');
+    const tokens = plain(l.text).match(/[a-z]+/g) ?? [];
+    const stem = (t: string) => t.replace(/(?:ing|s)$/, '').replace(/e$/, '');
+    return terms.length >= 2 && terms.every((t) => tokens.some((w) => stem(t) === stem(w)));
+  });
+  if (!pair) return matches.length === 1 ? [quote(matches[0])] : undefined;
+  const groups = pair.slice(2).map((name) =>
+    matches.filter((l) => {
+      const doc = sources.find((s) => s.id === l.source);
+      return new RegExp('\\b' + name + '\\b', 'i').test(doc?.title ?? '');
+    }),
+  );
+  if (
+    groups.every((g) => g.length === 1) &&
+    new Set(groups.map((g) => sources.find((s) => s.id === g[0].source)?.recordId)).size === 2
+  )
+    return groups.flat().map(quote);
 }

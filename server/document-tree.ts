@@ -48,7 +48,11 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
   if (!rows.length) {
     // One bounded lexical retry. Preserve numeric and quoted conditions and
     // never relax the downstream claim checks.
+    // Try role nouns for "Who <verb>s X?" only when the document actually
+    // contains that noun. Keep the original subject and downstream checks.
     const compact = query
+      .replace(/^who ([a-z]{4,}e)s (?!it\b|them\b)/i, (original,verb) =>
+        indexed.some(p=>new RegExp('\\b'+verb+'r\\b','i').test(p.text)) ? verb+'r ' : original)
       .replace(/\b(please|tell|me|according|uploaded|documents|file|files|provide|find|explain)\b/gi, ' ')
       .trim();
     if (compact && compact !== query.trim()) rows = rank(compact, vector, indexed, indexed.length);
@@ -106,7 +110,10 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
   const lookup = /\b(?:which|what|different from|difference between)\b/i.test(query);
   const acronym = /\b([A-Z][A-Z0-9]{1,9})\s+stand for\b/.exec(query)?.[1];
   const labelScore = (p: typeof anchor) => {
-    if (!lookup || !p.page) return 0;
+    if (!p.page) return 0;
+    // A standalone banner should not displace either subject of a comparison.
+    if ((lookup || /^compare\b/i.test(query)) && /^[A-Z][A-Z /|–-]{12,}$/.test(p.text.trim())) return -.6;
+    if (!lookup) return 0;
     if (acronym && p.text.includes('(' + acronym + ')')) return .6;
     // A running page header can be a near-perfect lexical match.
     if (/^(?:\d+ )?[A-Z][A-Z\d :()–-]{8,} \d+$/.test(p.text.trim())) return -.6;

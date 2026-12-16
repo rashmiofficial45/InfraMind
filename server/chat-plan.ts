@@ -81,6 +81,12 @@ export function planDocumentQuestion(original: string, history: string[], style:
       resolved = original + '\nPrevious topic: ' + previous.slice(0,350);
   }
   const correction = /^actually,?\s+(who owns .+|what is .+|when does .+)$/i.exec(original);
+  const codes=previous?.match(/\b[A-Z]+-?\d+\b/g);
+  if(codes?.length===1 && /\b(?:alarm|code|error|fault)\b/i.test(previous!) && /\b(?:it|this)\b/i.test(original) && /\breset\b/i.test(original))
+    resolved='For '+codes[0]+', '+original;
+  const weekday=/^(?:what|how) about (?:on )?((?:mon|tues|wednes|thurs|fri|satur|sun)day)s?[?.!]*$/i.exec(original);
+  if(weekday && previous && /\b(?:when|time)\b/i.test(previous) && !/\b\w+days?\b/i.test(previous))
+    resolved='On '+weekday[1]+', '+previous.slice(0,350);
   if (correction) resolved = correction[1];
   // A schedule or owner does not establish a duration. Ask for the
   // activity when this reference follows multiple independent facts.

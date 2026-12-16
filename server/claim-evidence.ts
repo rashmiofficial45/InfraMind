@@ -166,6 +166,7 @@ export function supportedScope(question: string, citations: Citation[], sources:
     const passage = sources.find((s) => s.id === c.sourceId);
     return plain(c.ranges.map((r) => passage?.text.slice(r.start, r.end)).join(' '));
   });
+  if (!coversQuarters(question,evidence)) return false;
   const literals = phrases(question),
     periods = years(question);
   if (
@@ -495,4 +496,14 @@ export function proseWindow<T extends {source:number;text:string}>(question:stri
   const covered = new Set([...keep].flatMap(i=>matches[i]));
   if (matches.some(m=>m.some(t=>!covered.has(t)))) return lines;
   return lines.filter((_,i)=>keep.has(i));
+}
+
+// Require the period and year together, including in a table header.
+export function coversQuarters(question: string, texts: string[]) {
+  const quarters = plain(question).match(/\bq[1-4](?: (?:19|20)\d{2})?\b/g) ?? [];
+  return quarters.every((q) => texts.some((t) => new RegExp('\\b' + q + '\\b').test(plain(t))));
+}
+
+export function explicitPair(question: string) {
+  return /^compare (.+?) (?:at|for|between) ([a-z]+) and ([a-z]+)[?.!]*$/i.exec(question);
 }

@@ -1,4 +1,4 @@
-import { pdfSupport, proseWindow, compactFacts, datedFocus, definition, focus, statusQuote, supportedScope } from './claim-evidence.js';
+import { coversQuarters, explicitPair, pdfSupport, proseWindow, compactFacts, datedFocus, definition, focus, statusQuote, supportedScope } from './claim-evidence.js';
 import { eventDate } from './document-tree.js';
 import { annualComparison, annualValue, mappedClaims, periodAnswer } from './table-facts.js';
 import { disagreement } from './disagreement.js';
@@ -21,8 +21,8 @@ import { Conversation, Document, Incident, SpaceFile } from './models.js';
 import { recordOperation } from './observability.js';
 import type { GenerationMetrics, Ollama } from './ollama.js';
 import { abstention, componentPrompt, durationComparison, linePrompt, needsClarification,
-  planComponentEvidence, planEvidence, readGroupedSelection, readComponentSelection, readLineSelection, readSelection } from './grounding.js';
-import { derivedAnswer, missingMeasure } from './derived.js';
+  exactPassages, planComponentEvidence, planEvidence, readGroupedSelection, readComponentSelection, readLineSelection, readSelection } from './grounding.js';
+import { countAnswer, derivedAnswer, missingMeasure } from './derived.js';
 import { numericAnswer } from './quantities.js';
 import { demoQuestions } from '../shared/demo.js';
 import { executionPlan, planDocumentQuestion } from './chat-plan.js';
@@ -64,7 +64,7 @@ conversationRoutes.patch('/:id', async (req, res) => {
     ...(title && { title }),
     ...(pinned === true && { pinned: true }),
     ...(pinned === false && { $unset: { pinned: 1 } }),
-  }, { new: true, timestamps: false }).select('title updatedAt pinned spaceId').lean();
+  }, { returnDocument: 'after', timestamps: false }).select('title updatedAt pinned spaceId').lean();
   if (!updated) throw new HttpError(404, 'Conversation not found.');
   res.json(updated);
 });
@@ -406,7 +406,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           const evidenceStarted = performance.now();
           const table = input.spaceId && !incidentContext ? periodAnswer(queryPlan.resolved,sources)
             ?? (input.fileId ? annualValue(queryPlan.resolved,sources) : annualComparison(queryPlan.resolved,sources)) : undefined;
-          const computed = table ?? (tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
+          const computed = (input.spaceId && !incidentContext ? countAnswer(question,sources,presentation) : undefined) ?? table ?? (tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
             : (!incidentContext && !demo ? derivedAnswer(queryPlan.resolved, sources, presentation) : undefined)
               ?? durationComparison(queryPlan.resolved, sources, presentation));
           const plan = planEvidence(computed ? [] : sources, queryPlan.resolved.split('\n')[0], question);
@@ -427,15 +427,18 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             plan.lines = plan.lines.map((line,i)=>({...line,line:i+1}));
           }
           const date = !computed && input.fileId ? eventDate(queryPlan.resolved, sources) : undefined;
-          const packet = !((simple || pdf) && !plan.lines.length) && !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
-            !scoped?.groups.every(group => group.ids.length) && (compact?.quotes ?? date ?? (simple ? definition(question,sources) ?? statusQuote(question,plan.lines) : undefined) ?? plan.support);
+          const exact = input.spaceId && !computed && !incidentContext && !plan.conflict && !plan.missingClaim ? exactPassages(question,sources) : undefined;
+          const packet = exact ?? (!((simple || pdf) && !plan.lines.length) && !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
+            !scoped?.groups.every(group => group.ids.length) && (compact?.quotes ?? date ?? (simple ? definition(question,sources) ?? statusQuote(question,plan.lines) : undefined) ?? plan.support));
           if (plan.conflict && !plan.lines.length) {
             answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
           }
           if (!scoped && !tasks.numeric && plan.missingClaim) answer = plan.missingClaim;
           if (!computed) observe('Evidence selection', evidenceStarted);
           if (queryPlan.needsClarification) answer = 'Which service or option do you mean?';
-          if (computed) {
+          if (!coversQuarters(question,sources.map(s=>s.text))) {
+            answer = abstention;
+          } else if (computed) {
             answer = computed.text;
             citations = computed.citations;
             state = table?.blocked ? 'abstained' : 'partial' in computed && computed.partial ? 'partial' : 'answered';
@@ -487,6 +490,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
               }, signal, 'lines');
               generations.push(performanceDetails);
               observe('Model evidence selection', generationStarted);
+              await send('progress',{message:'Checking citations…'});
             }
             stage = 'validation';
             const validationStarted = performance.now();
@@ -532,13 +536,18 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
         const citedIds = new Set(citations.map(citation => citation.sourceId));
         if (lookup && state === 'abstained' && answer === abstention) return outside(lookup);
         const cited = sources.filter(source => citedIds.has(source.id));
+        const pair=explicitPair(queryPlan.original);
+        const missingEntity=pair && pair.slice(2).some(name=>!cited.some(s=>
+          new RegExp('\\b'+name+'\\b','i').test(s.title+' '+citations.filter(c=>c.sourceId===s.id)
+            .flatMap(c=>c.ranges.map(r=>s.text.slice(r.start,r.end))).join(' '))));
         // A single file cannot substantiate an explicit two-document
         // comparison. Keep verified evidence, but don't claim full coverage.
         if (input.spaceId && !input.fileId && state==='answered' &&
-            /\b(?:both|two) (?:documents|files|reports|papers|statements)\b/i.test(queryPlan.original) &&
-            new Set(cited.map(s=>s.recordId)).size<2) {
+            (missingEntity || (/\b(?:both|two) (?:documents|files|reports|papers|statements)\b/i.test(queryPlan.original) &&
+            new Set(cited.map(s=>s.recordId)).size<2))) {
           state='partial';
-          answer+='\n\nOnly one document supports this answer. I could not verify the comparison.';
+          coveredParts=0;
+          answer+=missingEntity ? '\n\nI could not verify both subjects of the comparison.' : '\n\nOnly one document supports this answer. I could not verify the comparison.';
         }
         if (pending) {
           return async () => {
