@@ -93,3 +93,9 @@ test('unavailable personal names and missing amounts have distinct explanations'
   assert.match(planEvidence([],cost,cost).missingClaim!,/amount/);
   assert.equal(planEvidence([],'Who approves release?','Who approves release?').missingClaim,undefined);
 });
+
+test('an unrelated technical example cannot identify the person in charge',()=>{
+  const q='Who is the director of the museum?';
+  assert.ok(missing(q,'GET /museum HTTP/1.1 Host: museum.example'));
+  assert.equal(missing(q,'The museum director is Dana Lane.'),false);
+});
