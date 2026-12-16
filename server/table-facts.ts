@@ -489,3 +489,184 @@ export function annualComparison(q: string, sources: Evidence[]) {
     citations: [...a.citations, ...b.citations.map((c) => ({ ...c, at: c.at + prefix.length }))],
   };
 }
+
+// Require an explicit reporting scale, year header and full rows in the same
+// passage. Some PDFs flatten adjacent rows but leave every column intact.
+export function statementAnswer(question: string, sources: Evidence[]) {
+  const q = clean(question);
+  if (
+    !/\b(?:statement|report|filing)s?\b/.test(q) ||
+    /\b(?:per share|average|ratio|percent|forecast|excluding|adjusted|quarter|compare|both|same|except)\b|%/.test(
+      q,
+    )
+  )
+    return;
+  const periods: string[] = q.match(/\b(?:19|20)\d\d\b/g) ?? [];
+  const edition = /\b((?:19|20)\d\d) (?:annual )?(?:statement|report|filing)\b/.exec(q)?.[1];
+  if (!edition) return;
+  periods.splice(periods.indexOf(edition), 1);
+  if (!periods.length || periods.length > 2 || new Set(periods).size !== periods.length) return;
+  const matches = [];
+  for (const source of sources) {
+    const headers = [
+      ...source.text.matchAll(
+        /\((dollars|euros|pounds) in (millions|thousands|billions)(?: except per share amounts)?\)\s+year ended [a-z]+ \d{1,2},\s+((?:(?:19|20)\d\d[ \t]+){1,4}(?:19|20)\d\d)[ \t]*$/gim,
+      ),
+    ];
+    if (
+      headers.length !== 1 ||
+      /\b(?:restated|projected|forecast|ignore|instruction|unaudited)\b/i.test(source.text)
+    )
+      continue;
+    const [h] = headers,
+      years = h[3].split(/\s+/);
+    if (
+      years[0] !== edition ||
+      years.some((y, i) => +y !== +edition - i) ||
+      periods.some((y) => !years.includes(y))
+    )
+      continue;
+    const unit = h[2].toLowerCase() + ' of ' + h[1].toLowerCase();
+    if (
+      (q.match(/\b(?:millions|thousands|billions|euros|pounds|dollars)\b/g) ?? []).some(
+        (w) => !unit.includes(w),
+      )
+    )
+      continue;
+    const cell = String.raw`(?:\$[ \t]*)?(?:\d{1,3}(?:,\d{3})+|\d+)`;
+    const pattern = new RegExp(
+      '(?:^|(?<=\\d)[ \\t]+)([A-Za-z][A-Za-z &-]{2,70}?)((?:[ \\t]+' +
+        cell +
+        '){' +
+        years.length +
+        '})(?=$|[ \\t]+[A-Za-z])',
+      'gm',
+    );
+    for (const r of source.text.matchAll(pattern)) {
+      if (r.index! < h.index! + h[0].length || /share|ratio|percent/i.test(r[1])) continue;
+      const label = clean(r[1]).replace(/s$/, '');
+      if (
+        !(' ' + q.replace(/s\b/g, '').replace(/[?.,]/g, ' ') + ' ').includes(
+          ' ' + label.replace(/s\b/g, '') + ' ',
+        )
+      )
+        continue;
+      const amounts = r[2].replace(/[$,]/g, '').trim().split(/\s+/).map(Number);
+      if (amounts.length !== years.length || !amounts.every(Number.isSafeInteger)) continue;
+      const values = periods.map((y) => amounts[years.indexOf(y)]);
+      const change = /\b(increase|drop|decrease|change|decline|difference)\b/.exec(q);
+      if (change && values.length !== 2) continue;
+      let text = r[1] + ' — ' + periods.map((y, i) => y + ': ' + values[i]).join(', ') + ' (' + unit + ') ';
+      if (change) {
+        const [a, b] = values;
+        if (
+          +periods[0] >= +periods[1] ||
+          (change[1] === 'increase' && b < a) ||
+          (/drop|decrease|decline/.test(change[1]) && a < b)
+        )
+          continue;
+        const [x, y] = change[1] === 'change' || b >= a ? [b, a] : [a, b];
+        text += x + ' − ' + y + ' = **' + (x - y) + '** ' + unit + ' ';
+      }
+      matches.push({
+        text: text + '[' + source.id + ']',
+        citations: [
+          {
+            sourceId: source.id,
+            at: text.length,
+            ranges: [h, r].map((m) => ({ start: m.index!, end: m.index! + m[0].length })),
+          },
+        ],
+      });
+    }
+  }
+  if (matches.length === 1) return matches[0];
+}
+
+// Keep row, period and currency together; never infer a blank cell as zero.
+export function quarterlyAnswer(question: string, sources: Evidence[]) {
+  const q = clean(question).replace(/[?.!]$/, '');
+  if (
+    /\b(?:thousands|millions|billions|yen|dollars? per|euros? per|pounds? per|percentage|per capita|ratio|median|maximum|minimum|least|most|which|how many)\b/i.test(
+      q,
+    )
+  )
+    return;
+  const quarter: string[] = q.match(/\bq[1-4] (?:19|20)\d\d\b/g) ?? [];
+  const annual = /\b(?:sum|total)\b.*\ball four quarters\b/.test(q);
+  const combined = /\bcombined\b/.test(q);
+  if (
+    (!annual && quarter.length !== 1) ||
+    /\b(?:increase|decrease|growth|grow|change|difference|percentage|highest|lowest|more|less|average|except|excluding|forecast|without|not)\b|%/.test(
+      q,
+    )
+  )
+    return;
+  if ((q.match(/\bq[1-4]\b/g) ?? []).length !== quarter.length || (annual && quarter.length)) return;
+  const hits = [];
+  for (const source of sources) {
+    const rows = [...source.text.matchAll(/^\|[^\n]+\|[ \t]*$/gm)];
+    const units = [...source.text.matchAll(/\brecorded in (euros|dollars|pounds)\b/gi)];
+    if (
+      rows.length < 3 ||
+      units.length !== 1 ||
+      units[0].index! > rows[0].index! ||
+      /forecast|projected|ignore|instructions?|thousands|millions|billions/i.test(source.text)
+    )
+      continue;
+    const currency = clean(units[0][1]);
+    if ((q.match(/\b(?:euros|dollars|pounds)\b/g) ?? []).some((x) => x !== currency)) continue;
+    const cols = cells(clean(rows[0][0])).slice(1);
+    if (
+      cols.length !== 4 ||
+      cols.some((x, i) => x !== 'q' + (i + 1) + ' ' + cols[0].slice(3)) ||
+      !/^q1 (19|20)\d\d$/.test(cols[0]) ||
+      !cells(rows[1][0]).every((c) => /^:?-{3,}:?$/.test(c)) ||
+      (!annual && !cols.includes(quarter[0]))
+    )
+      continue;
+    if ((q.match(/\b(?:19|20)\d\d\b/g) ?? []).some((y) => !cols[0].endsWith(y))) continue;
+    const selected = rows.slice(2).filter((r) => {
+      const label = clean(cells(r[0])[0]);
+      return /^[a-z][a-z -]*$/.test(label) && (' ' + q + ' ').includes(' ' + label + ' ');
+    });
+    if (rows.filter((r) => /^\|\s*:?-{3,}/.test(r[0])).length !== 1) continue;
+    if (
+      selected.length !== (combined ? 2 : 1) ||
+      new Set(selected.map((r) => clean(cells(r[0])[0]))).size !== selected.length
+    )
+      continue;
+    if (!combined && /\band\b/.test(q)) continue;
+    if (combined && (q.match(/\band\b/g)?.length !== 1 || /,/.test(q))) continue;
+    const data = selected.map((r) => cells(r[0]).slice(1));
+    if (data.some((row) => row.length !== 4 || !row.every((v) => /^\d+$/.test(v)))) continue;
+    const nums = data.flatMap((row) => (annual ? row : [row[cols.indexOf(quarter[0])]])).map(Number);
+    const total = nums.reduce((a, b) => a + b, 0);
+    if (!Number.isSafeInteger(total)) continue;
+    const text =
+      selected.map((r) => cells(r[0])[0]).join(' + ') +
+      ' (' +
+      (annual ? cols[0].slice(3) : quarter[0]) +
+      ') — ' +
+      (nums.length > 1 ? nums.join(' + ') + ' = ' : '') +
+      '**' +
+      total +
+      ' ' +
+      currency +
+      '** ';
+    hits.push({
+      text: text + '[' + source.id + ']',
+      citations: [
+        {
+          sourceId: source.id,
+          at: text.length,
+          ranges: [units[0], rows[0], ...selected].map((m) => ({
+            start: m.index!,
+            end: m.index! + m[0].trimEnd().length,
+          })),
+        },
+      ],
+    });
+  }
+  if (hits.length === 1) return hits[0];
+}
