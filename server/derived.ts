@@ -131,6 +131,11 @@ export function missingMeasure(question:string,answer:string) {
   const limit=/\b(?:maximum|minimum)\b.{0,60}\bin (days|hours|minutes|seconds)\b/.exec(q);
   if (limit && !new RegExp('\\b\\d+(?:\\.\\d+)?\\s+'+limit[1]+'?\\b','i').test(body))
     return 'The cited passages do not establish the requested limit in '+limit[1]+'.';
-  if (/\b(?:what is|provide|give|report) (?:the )?(?:[a-z]+ ){0,3}count\b/.test(q) && !/\d/.test(body))
-    return 'The cited passages do not provide a numeric count.';
+  if (/\b(?:what is|provide|give|report) (?:the )?(?:[a-z]+ ){0,3}count\b/.test(q) && !/\d/.test(body)) {
+    // Accept a complete count assertion, not a citation number or an incidental quantity.
+    const assertion = /\b(count|total|default)\s+(?:is|was|equals)\s+(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[ \t]*(?:[.!]|$)/im;
+    const match = assertion.exec(body.replace(/\*\*/g, ''));
+    if (!match || (match[1].toLowerCase() === 'default' && !named(q, 'default')))
+      return 'The cited passages do not provide a numeric count.';
+  }
 }

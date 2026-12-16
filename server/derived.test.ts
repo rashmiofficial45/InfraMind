@@ -75,3 +75,13 @@ test('quoted steps cannot substantiate an absent limit or numerical count',()=>{
   assert.equal(missingMeasure('What is the maximum hold in days?', 'No more than 1 day [2].'),undefined);
   assert.match(missingMeasure('Give the document count.', 'Count using the worksheets [1].')!, /numeric/);
 });
+
+test('an explicit count in words is not contradicted by a missing-count warning', () => {
+  const question = 'What is the default station count?';
+  assert.equal(missingMeasure(question, '**The default** is three. [4]'), undefined);
+  assert.equal(missingMeasure(question, 'The station count was twelve [2].'), undefined);
+  for (const body of ['Follow one of these steps [2].', 'The default is one of several possibilities [3].',
+    'The count is not three [1].', 'The count was three years ago [1].']) {
+    assert.match(missingMeasure(question, body)!, /numeric/);
+  }
+});

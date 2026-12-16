@@ -19,12 +19,52 @@ const missing = {
 // Restrict arithmetic to an explicitly named row and two unqualified year
 // columns. An em dash, a footnote, a forecast or an ambiguous unit isn't zero.
 export function periodAnswer(question: string, sources: Evidence[]) {
-  const normalized = question
+  // Resolve abbreviated spending comparisons only against a unique row
+  // in the named issuer's statement. Derive the century from the headers.
+  const spend =
+    /^how many (millions|billions|thousands) more did ([\p{L} -]+) spend on ([\p{L}& -]+) in FY(\d{2}|\d{4}) than FY(\d{2}|\d{4})[?.!]*$/iu.exec(
+      question.trim(),
+    );
+  let normalized = question
     .trim()
     .replace(
       /\b(?:change|difference) (?:in|of|for) ([\p{L}\d -]{2,70}?) in percentage points (?=from|between)/iu,
       'percentage point difference in $1 ',
     );
+  if (spend) {
+    const [, , issuer, field, end, start] = spend;
+    const statements = sources.filter((s) =>
+      s.text.split('\n').some((l) => clean(l).replace(/,? (inc|corp|ltd)\.?$/, '') === clean(issuer)),
+    );
+    if (!statements.length || sources.some((s) => s.recordId !== statements[0].recordId)) return missing;
+    const rows = statements.flatMap((source) => source.text.split('\n').filter((l) => row.test(l)));
+    const labels = rows
+      .map((l) => cells(l)[0])
+      .filter(
+        (l) =>
+          clean(l) === clean(field) ||
+          (/^[A-Z]&[A-Z]$/.test(field) &&
+            l.split(/ and /i).length === 2 &&
+            l.split(/ and /i).every((v, i) => /^[a-z]+$/i.test(v) && v[0].toUpperCase() === field[2 * i])),
+      );
+    const years = new Set(
+      rows
+        .filter((l) => /months ended|year ended/i.test(l))
+        .flatMap((l) => l.match(/\b(?:19|20)\d{2}\b/g) ?? []),
+    );
+    const resolve = (suffix: string) => [...years].filter((y) => y.endsWith(suffix));
+    const a = resolve(start),
+      b = resolve(end);
+    if (
+      labels.length !== 1 ||
+      a.length !== 1 ||
+      b.length !== 1 ||
+      a[0] === b[0] ||
+      !/^[\p{L} -]+$/u.test(labels[0])
+    )
+      return missing;
+    normalized = 'change in ' + labels[0] + ' from ' + a[0] + ' to ' + b[0];
+  }
   const match =
     /^(?:(?:what is|calculate|show) (?:the )?)?(growth rate|percentage change|percentage point difference|change|difference|average|sum|ratio) (?:of|in|for) ([\p{L}\d -]{2,70}?) (?:from|between) ((?:19|20)\d\d) (?:to|and) ((?:19|20)\d\d)[?.!]*$/iu.exec(
       normalized,
@@ -34,11 +74,15 @@ export function periodAnswer(question: string, sources: Evidence[]) {
   // Explicit full-year columns may coexist with interim columns.
   // Derive both operands from the same physical row, including the
   // statement's scale and audit qualifier in each citation.
-  if (sources.some((s) => /\|[^\n]*\b(?:months|year) ended\b/i.test(s.text))) {
+  if (
+    sources.some((s) =>
+      /(?:\|[^\n]*\b(?:months|year) ended\b|three months ended\s+twelve months ended)/i.test(s.text),
+    )
+  ) {
     const read = (year: string) => annualCell('What was ' + label + ' in fiscal year ' + year + '?', sources);
     const first = read(a),
       second = read(b);
-    if (first || second) {
+    if (first || second || spend) {
       if (
         !first ||
         !second ||
@@ -48,6 +92,7 @@ export function periodAnswer(question: string, sources: Evidence[]) {
         first.citations[0].ranges.at(-1)?.start !== second.citations[0].ranges.at(-1)?.start ||
         first.basis !== second.basis ||
         first.scale !== second.scale ||
+        (spend && first.scale !== spend[1].toLowerCase()) ||
         first.amount.match(/^\p{Sc}/u)?.[0] !== second.amount.match(/^\p{Sc}/u)?.[0]
       )
         return missing;
@@ -65,6 +110,7 @@ export function periodAnswer(question: string, sources: Evidence[]) {
       return calculatePeriod(operation, label, left, right, /unaudited/i.test(first.text));
     }
   }
+  if (spend) return missing;
   const facts: Cell[] = [];
   let uncertain = false;
   for (const source of sources) {
@@ -256,6 +302,9 @@ function annualCell(question: string, sources: Evidence[]) {
     citations: [],
   };
   for (const source of sources) {
+    const flat = flatAnnual(source, request[1], request[2]);
+    if (flat === false) return blocked;
+    if (flat) matches.push(flat);
     const lines = [...source.text.matchAll(/[^\n]+/g)];
     for (let i = 0; i + 2 < lines.length; i++) {
       const header = lines[i];
@@ -334,5 +383,109 @@ function annualCell(question: string, sources: Evidence[]) {
     source,
     text: text + '[' + source.id + ']',
     citations: [{ sourceId: source.id, at: text.length, ranges }],
+  };
+}
+
+// Some text layers lose the grid but retain two repeated, ordered date pairs.
+// Read only complete rows. Never manufacture a table or synthetic offsets.
+function flatAnnual(source: Evidence, label: string, year: string) {
+  const text = source.text;
+  const header =
+    /^Three Months Ended\s+Twelve Months Ended\s+([A-Za-z]+ \d{1,2},\s+((?:19|20)\d\d))\s+([A-Za-z]+ \d{1,2},\s+((?:19|20)\d\d))\s+\1\s+\3(?=\s)/im.exec(
+      text,
+    );
+  if (!header || header[2] === header[4] || ![header[2], header[4]].includes(year)) return;
+  const lines = [...text.matchAll(/[^\n]+/g)];
+  const scale = lines.filter((l) => /^\(?in (thousands|millions|billions)\b/i.test(l[0]));
+  const audit = lines.find((l) => /\bunaudited\b/i.test(l[0]));
+  if (!/^[a-z][a-z -]*$/i.test(label) || /[- ]$/.test(label)) return;
+  const name = clean(label).replace(/ /g, '\\s+');
+  const value = String.raw`(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)`;
+  const rows = [
+    ...text.matchAll(
+      new RegExp(
+        '^' +
+          name +
+          '(?:\\s+\\(\\d+\\))?\\s+' +
+          Array(4).fill(value).join('\\s+') +
+          '(?=[ \\t]*(?:$|[A-Za-z]))',
+        'gim',
+      ),
+    ),
+  ];
+  if (!rows.length) return;
+  if (
+    rows.length !== 1 ||
+    scale.length !== 1 ||
+    scale[0].index! >= header.index ||
+    rows[0].index! <= header.index ||
+    /forecast|estimated|projected|proposed|ignore|instruction|standalone|restated/i.test(
+      [source.title, source.section, text].join(' '),
+    ) ||
+    /share|ratio|percent/i.test(label) ||
+    (text.match(/twelve months ended/gi) ?? []).length !== 1
+  )
+    return false;
+  const unit = /\b(thousands|millions|billions)\b/i.exec(scale[0][0])![1].toLowerCase();
+  const amount = rows[0][year === header[2] ? 3 : 4];
+  const date = header[year === header[2] ? 1 : 3].replace(/\s+/g, ' ');
+  const proof = audit ? [audit, scale[0], header, rows[0]] : [scale[0], header, rows[0]];
+  return {
+    source,
+    amount,
+    scale: unit,
+    basis: 'twelve months ended',
+    text:
+      label +
+      ' — Twelve Months Ended ' +
+      date +
+      ': **' +
+      amount +
+      '** (in ' +
+      unit +
+      (audit ? ', unaudited' : '') +
+      ') ',
+    ranges: proof.map((m) => ({ start: m.index!, end: m.index! + m[0].length })),
+  };
+}
+
+export function annualComparison(q: string, sources: Evidence[]) {
+  const match =
+    /^(?:compare|what was|what were) ([\p{L}-]+)(?:['’]s)? (?:annual )?([\p{L} -]+?) in fiscal (?:year )?(\d{4}) (?:and|compared with|versus) fiscal (?:year )?(\d{4})[?.!]*$/iu.exec(
+      q.trim(),
+    );
+  if (!match || match[3] === match[4]) return;
+  const [, issuer, label, ...years] = match;
+  const named = sources.filter(
+    (s) => clean(s.text.split('\n')[0]).replace(/,? (inc|corp|ltd)\.?$/, '') === clean(issuer),
+  );
+  if (!named.length) return;
+  const statements = new Set(named.map((s) => s.recordId));
+  const answers = years.map((year) => {
+    const found = [...statements]
+      .map((id) =>
+        annualCell(
+          'What was ' + label + ' in fiscal year ' + year + '?',
+          named.filter((s) => s.recordId === id && new RegExp('\\b' + year + '\\b').test(s.text)),
+        ),
+      )
+      .filter((x) => x !== undefined);
+    return found.length === 1 ? found[0] : undefined;
+  });
+  const [a, b] = answers;
+  if (
+    !a ||
+    !b ||
+    a.blocked ||
+    b.blocked ||
+    a.scale !== b.scale ||
+    a.amount.match(/^\p{Sc}/u)?.[0] !== b.amount.match(/^\p{Sc}/u)?.[0]
+  )
+    return missing;
+  const prefix = a.text + '\n\n';
+  return {
+    text: prefix + b.text,
+    blocked: false,
+    citations: [...a.citations, ...b.citations.map((c) => ({ ...c, at: c.at + prefix.length }))],
   };
 }
