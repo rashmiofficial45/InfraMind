@@ -128,6 +128,9 @@ export function derivedAnswer(question:string,sources:Evidence[],presentation:Pr
 export function missingMeasure(question:string,answer:string) {
   const q=normalize(question.replace(/[?.!,]/g,' '));
   const body=answer.replace(/\[\d+\]/g,'');
+  if (/^(?:by )?what (?:percentage|percent)\b/.test(q) && !/\d\s*(?:%|percent)/i.test(body) ||
+      /^(?:how many (?:more|fewer)|what is the combined number of)\b/.test(q) && !/=\s*\d/.test(body))
+    return 'The evidence does not establish a verified calculation.';
   const limit=/\b(?:maximum|minimum)\b.{0,60}\bin (days|hours|minutes|seconds)\b/.exec(q);
   if (limit && !new RegExp('\\b\\d+(?:\\.\\d+)?\\s+'+limit[1]+'?\\b','i').test(body))
     return 'The cited passages do not establish the requested limit in '+limit[1]+'.';
@@ -137,5 +140,150 @@ export function missingMeasure(question:string,answer:string) {
     const match = assertion.exec(body.replace(/\*\*/g, ''));
     if (!match || (match[1].toLowerCase() === 'default' && !named(q, 'default')))
       return 'The cited passages do not provide a numeric count.';
+  }
+}
+
+// A count must identify the requested unit and both operands. Return only
+// validated source excerpts, with a calculation appended after their markers.
+export function countAnswer(question: string, sources: Evidence[], presentation: Presentation) {
+  const q = question.toLowerCase().replace(/[?.!]$/, '');
+  if (
+    !/^(?:(?:by )?what (?:percentage|percent)|how many (?:more|fewer)|(?:what is the )?(?:combined number|total number|sum) of)\b/.test(
+      q,
+    )
+  )
+    return;
+  const lines = indexEvidence(sources);
+  function finish(rows: Line[], formula: string) {
+    const quotes = rows.map(({ source, text }) => ({ source, text }));
+    const result = readSelection(
+      JSON.stringify({ state: 'answered', quotes }),
+      sources,
+      presentation.format,
+      presentation,
+    );
+    if (result.state === 'answered') return { ...result, text: result.text + '\n\n**' + formula + '**' };
+  }
+  const ratio = /^what (?:percentage|percent) of (?:the )?([a-z ]+?) (?:are|were|is|was) ([a-z]+)$/.exec(q);
+  if (ratio) {
+    const unit = ratio[1].split(' ').at(-1)!;
+    const hits = [];
+    for (const row of lines) {
+      const capacity = /^(?:the )?([a-z ]+) (?:has|holds|contains) (\d+) ([a-z]+)\.?$/i.exec(row.text);
+      if (!capacity || normalize(capacity[1] + ' ' + capacity[3]) !== ratio[1]) continue;
+      const next = lines[row.line];
+      const used =
+        next && /^(?:a total of )?(\d+) ([a-z]+) (?:are|were|is|was) ([a-z]+)\.?$/i.exec(next.text);
+      if (next?.source !== row.source || !used || normalize(used[2]) !== unit || normalize(used[3]) !== ratio[2]) continue;
+      const n = Number(used[1]),
+        d = Number(capacity[2]);
+      if (d > 0 && n <= d && Number.isSafeInteger(d) && Number.isSafeInteger(n * 100))
+        hits.push({ rows: [row, next], formula: n + ' / ' + d + ' × 100 = ' + show((n * 100) / d) + '%' });
+    }
+    if (hits.length === 1) return finish(hits[0].rows, hits[0].formula);
+  }
+  const diff = /^how many (more|fewer) ([a-z ]+) in ([a-z]+) than (?:in )?([a-z]+)$/.exec(q);
+  if (diff && diff[3] !== diff[4]) {
+    const pair = diff.slice(3).map((period) =>
+      lines.flatMap((row) => {
+        const m = /^in ([a-z]+), (\d+) ([a-z ]+)\.?$/i.exec(row.text);
+        return m && normalize(m[1]) === period && normalize(m[3]) === diff[2] && Number.isSafeInteger(+m[2])
+          ? [{ row, n: +m[2] }]
+          : [];
+      }),
+    );
+    if (pair.every((g) => g.length === 1)) {
+      const [a, b] = pair.flat();
+      if (a.row.source === b.row.source && (diff[1] === 'more' ? a.n >= b.n : a.n <= b.n))
+        return finish(
+          [a.row, b.row],
+          Math.max(a.n, b.n) +
+            ' − ' +
+            Math.min(a.n, b.n) +
+            ' = ' +
+            Math.abs(a.n - b.n) +
+            ' ' +
+            diff[2].split(' ')[0],
+        );
+    }
+  }
+  const total =
+    /^(?:what is the )?(?:combined number|total number|sum) of ([a-z ]+?)(?: on ([a-z ]+))? across (?:the )?([a-z]+) and ([a-z]+) ([a-z ]+)$/.exec(
+      q,
+    );
+  if (total && total[3] !== total[4]) {
+    const subject = total[5].replace(/(ch|sh|s|x)es$/, '$1').replace(/([^s])s$/, '$1');
+    const pair = total.slice(3, 5).map((name) =>
+      lines.flatMap((row) => {
+        const s = sources.find((s) => s.id === row.source)!;
+        const m =
+          /^(?:the )?([a-z ]+) (?:carries|holds|has|contains|ships|delivers) (\d+) ([a-z ]+)\.?$/i.exec(
+            row.text,
+          );
+        if (
+          !m ||
+          normalize(m[3]) !== total[1] + (total[2] ? ' on ' + total[2] : '') ||
+          !named(normalize(s.title.split('.')[0]), name)
+        )
+          return [];
+        const label = normalize(m[1]);
+        return label === subject || label === name + ' ' + subject
+          ? [{ row, n: +m[2], doc: s.recordId }]
+          : [];
+      }),
+    );
+    if (pair.every((g) => g.length === 1)) {
+      const [a, b] = pair.flat();
+      if (a.doc && b.doc && a.doc !== b.doc && Number.isSafeInteger(a.n + b.n))
+        return finish([a.row, b.row], a.n + ' + ' + b.n + ' = ' + (a.n + b.n) + ' ' + total[1]);
+    }
+  }
+  const change =
+    /^(?:by )?what (?:percentage|percent) did (?:the )?(.+?) (increase|decrease|change) from (q[1-4] \d{4}) to (q[1-4] \d{4})$/.exec(
+      q,
+    );
+  if (change && change[3] !== change[4]) {
+    const hits = [];
+    for (const row of lines) {
+      const cells = row.text
+        .split('\n')
+        .filter((l) => l.trim().startsWith('|'))
+        .map((l) => l.trim().slice(1, -1).split('|').map(cell => cell.trim().toLowerCase()));
+      if (cells.length < 3) continue;
+      const columns = change.slice(3).map((key) => cells[0].indexOf(key));
+      if (columns.some((i) => i < 1 || cells[0].lastIndexOf(cells[0][i]) !== i)) continue;
+      for (const data of cells.slice(2)) {
+        if (
+          !data[0] ||
+          data.length !== cells[0].length ||
+          change[1].replace(/ (payment|amount|value)$/, '') !== data[0]
+        )
+          continue;
+        const values = columns.map((i) => /^([$£€]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/.exec(data[i]));
+        const [a, b] = values;
+        if (!a || !b || a[1] !== b[1]) return;
+        const cents = (v: RegExpExecArray) => Number(v[2].replaceAll(',', '') + (v[3] ?? '').padEnd(2, '0'));
+        const x = cents(a),
+          y = cents(b);
+        if (!x || !Number.isSafeInteger(x * 100) || !Number.isSafeInteger(y * 100)) return;
+        if ((change[2] === 'increase' && y < x) || (change[2] === 'decrease' && y > x)) return;
+        const [left, right] = change[2] === 'decrease' ? [x, y] : [y, x];
+        hits.push({
+          row,
+          formula:
+            '(' +
+            left / 100 +
+            ' − ' +
+            right / 100 +
+            ') / ' +
+            x / 100 +
+            ' × 100 = ' +
+            show(((left - right) * 100) / x) +
+            '% ' +
+            change[2],
+        });
+      }
+    }
+    if (hits.length === 1) return finish([hits[0].row], hits[0].formula);
   }
 }
