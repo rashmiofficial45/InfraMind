@@ -1,1 +1,0 @@
-Finch is owned by Elm team. Finch deploys at 09:00 UTC on Fridays. Finch timeout is 24 seconds. Finch quota is 80 GB. Finch replicas: 4.

@@ -74,11 +74,11 @@ The prompt-cache cap stopped the runner from accumulating cache beyond the pract
 
 The replay used 12 synthetic PDFs on Oracle. All six unseen cases passed, including cited retrieval from page 47 of a 48-page PDF and a partial response for missing comparison evidence. The concurrent workload verified admission, queue wait, and HTTP 429 overflow. A mixed workload queued indexing behind a chat and then indexed successfully. After a controlled app and Ollama restart, Chrome verified authentication, upload, retrieval, generated tables, and clickable citations. Study Atlas returned HTTP 200 on all 384 sampled frontend checks. This release did not change Study Atlas.
 
-- [Original 50-question run](before-50.jsonl)
-- [Stable 50-question run](results-50.jsonl)
-- [Six unseen questions](unseen-6.jsonl)
-- [Unseen uploads and stress checks](stress.jsonl)
-- [Timing, quality, and resource summary](metrics.json)
+- [Original 50-question run](https://github.com/rashmiofficial45/InfraMind/blob/490ac218a9b043113e7123f75cc0cf1614e65214/docs/releases/v0.1.0/before-50.jsonl)
+- [Stable 50-question run](https://github.com/rashmiofficial45/InfraMind/blob/490ac218a9b043113e7123f75cc0cf1614e65214/docs/releases/v0.1.0/results-50.jsonl)
+- [Six unseen questions](https://github.com/rashmiofficial45/InfraMind/blob/490ac218a9b043113e7123f75cc0cf1614e65214/docs/releases/v0.1.0/unseen-6.jsonl)
+- [Unseen uploads and stress checks](https://github.com/rashmiofficial45/InfraMind/blob/490ac218a9b043113e7123f75cc0cf1614e65214/docs/releases/v0.1.0/stress.jsonl)
+- [Timing, quality, and resource summary](https://github.com/rashmiofficial45/InfraMind/blob/490ac218a9b043113e7123f75cc0cf1614e65214/docs/releases/v0.1.0/metrics.json)
 
 These artifacts contain synthetic questions, answers, and grading evidence. Production documents, databases, backup files, credentials, and private keys stay outside Git.
 

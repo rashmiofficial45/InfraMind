@@ -1,1 +1,0 @@
-Marlin North is owned by Sage team. Marlin North deploys at 09:00 UTC on Mondays. Marlin North timeout is 32 seconds. Marlin North quota is 20 GB. Marlin North replicas: 3.
