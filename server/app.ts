@@ -20,6 +20,7 @@ import { conversationRoutes, workflowRoutes } from './workflows.js';
 
 export function createApp(config: Config) {
   const app = express();
+  if (config.trustedProxy) app.set('trust proxy', config.trustedProxy);
   const ai = new Ollama(config);
   const retrieval = new Retrieval(ai, config.embed, config.topK);
   const dist = resolve('dist');

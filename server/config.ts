@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { clerkConfig } from './clerk.js';
 import { z } from 'zod';
 
@@ -24,6 +25,8 @@ function bounded(value: string | undefined, fallback: number, min: number, max: 
   return number;
 }
 export function readConfig(env = process.env) {
+  const trustedProxy = env.INFRAMIND_TRUSTED_PROXY?.trim() || undefined;
+  if (trustedProxy && !isIP(trustedProxy)) throw new Error('INFRAMIND_TRUSTED_PROXY requires a single IP address.');
   const origin = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN) : null;
   if (origin && (origin.protocol !== 'https:' || origin.href !== origin.origin + '/')) {
     throw new Error('PUBLIC_ORIGIN must be an HTTPS origin without a path.');
@@ -34,6 +37,7 @@ export function readConfig(env = process.env) {
     uri: env.MONGODB_URI || 'mongodb://127.0.0.1:27017/inframind',
     searchKey: env.BRAVE_SEARCH_API_KEY?.trim() || undefined,
     clerk: clerkConfig(env.CLERK_PUBLISHABLE_KEY, origin?.origin),
+    trustedProxy,
     publicOrigin: origin?.origin,
     ollama: (env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, ''),
     chat: env.CHAT_MODEL || 'qwen3.5:4b-q4_K_M',

@@ -9,6 +9,12 @@ Run a single application replica behind the existing HTTPS proxy. MongoDB holds 
 3. Check `docker compose --env-file deploy/.env config --images` with the same override files used by the running instance. Never log the expanded environment. Verify both model tags in Ollama.
 4. Record the current image ID and service IDs. Retain the previous image under a rollback tag, save it with `docker image save`, and archive the restricted configuration and persistent files. Take an authenticated `mongodump --archive --gzip` during a quiet period. Check hashes and restore the application database into an isolated, empty MongoDB container. Compare counts across all collections. A standalone dump is not an atomic snapshot during writes.
 
+## Proxy checks
+
+With an HTTPS `PUBLIC_ORIGIN`, Express sends HSTS. Use a single header owner for this site. Check both the landing page and health response after proxy changes.
+
+The rate limiter uses the socket peer by default. Set `INFRAMIND_TRUSTED_PROXY` only after verifying the specific immediate proxy IP seen inside the app network, that incoming forwarding headers are overwritten, and that clients cannot reach the app directly through that peer. Leave it blank if these conditions are uncertain. Recheck the address after network recreation. Verify two client addresses have separate anonymous allowances and that account limits remain shared across devices. Counters are per process and reset at restart.
+
 ## Switch and verify
 
 Build the Dockerfile runtime target from a clean release checkout. Pin the app image in the host override. Using the same Compose project and files, run `up -d --no-deps --no-build --pull never --wait app`. Never bring down the stack or delete volumes. Keep a timed rollback active through acceptance.
