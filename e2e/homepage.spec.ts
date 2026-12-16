@@ -8,6 +8,10 @@ test('public preview links each answer back to its own runbook', async ({page}) 
   const demo = page.getByRole('region', { name: 'Guest demo' });
   const questions = demo.getByRole('combobox');
   await expect(questions.locator('option')).toHaveCount(9);
+  await page.setViewportSize({width:320,height:720});
+  await questions.selectOption({label:'Maintenance'});
+  await expect(demo.getByText('Which Harbor region has the longer maintenance window, and by how many minutes?')).toBeVisible();
+  expect(await demo.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await questions.selectOption({label: 'Is it broken?'});
   await demo.getByRole('button', {name: 'Run question'}).click();
   await expect(demo.locator('article')).toContainText('abstained');

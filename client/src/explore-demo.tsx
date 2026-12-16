@@ -47,10 +47,10 @@ export function ExploreDemo() {
     <h2>Try a question</h2>
     <p>Explore synthetic runbooks without signing in. Your answers are not saved.</p>
     <select aria-label="Demo question" value={index} onChange={e => { reset(); choose(Number(e.target.value)); }}>
-      {demoQuestions.map(({question}, i) => <option key={question} value={i}>{question}</option>)}
+      {demoQuestions.map(({question, label}, i) => <option key={question} value={i}>{question.length <= 20 ? question : label}</option>)}
     </select>
     {'history' in item && <p>Earlier questions · {item.history.join(' ')}</p>}
-    <p>{item.question}</p>
+    <p aria-live="polite">{item.question}</p>
     <button disabled={busy} onClick={run}>Run question</button>
     <button onClick={reset}>{busy ? 'Cancel' : 'Reset'}</button>
     <p role="status">{message}</p>
