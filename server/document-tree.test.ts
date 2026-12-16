@@ -8,7 +8,7 @@ import { planDocumentQuestion } from './chat-plan.js';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { RichText } from '../client/src/rich-text.js';
-import { definition, focus, statusQuote, supportedScope } from './claim-evidence.js';
+import { datedFocus, definition, focus, statusQuote, supportedScope } from './claim-evidence.js';
 import { indexEvidence, linePrompt, readLineSelection } from './grounding.js';
 import { readSelection } from './grounding.js';
 
@@ -358,4 +358,79 @@ test('prompt compaction preserves line IDs and restarts labels at each source', 
   const result = readLineSelection('{"lines":[3]}', lines, sources);
   assert.equal(result.state, 'answered');
   if (result.state === 'answered') assert.equal(result.citations[0].sourceId, 2);
+});
+
+test('year follow-ups reuse one annual field, never a comparison or unrelated topic', () => {
+  const prior = ['What was freight in fiscal year 2021?'];
+  assert.equal(
+    planDocumentQuestion('What did they spend on that in fiscal 2020?', prior, 'auto').resolved,
+    'What was freight in fiscal year 2020?',
+  );
+  assert.equal(
+    planDocumentQuestion('What about 2020?', ['Compare 2019 and 2021'], 'auto').needsClarification,
+    true,
+  );
+  assert.equal(
+    planDocumentQuestion('What was rent in 2020?', prior, 'auto').resolved,
+    'What was rent in 2020?',
+  );
+});
+
+test('abbreviated comparisons require matching issuer, scale and unambiguous annual columns', () => {
+  const text =
+    'Delta Inc.\n(In thousands)\n| Item | Three Months Ended May 31, 2022 | Twelve Months Ended May 31, 2022 | Twelve Months Ended May 31, 2021 |\n| --- | --- | --- | --- |\n| Shipping and handling | 7 | 120 | 90 |';
+  const query = 'How many thousands more did Delta spend on S&H in FY22 than FY21?';
+  const result = periodAnswer(query, [{ ...source, text }])!;
+  assert.match(result.text, /120 − 90 = 30/);
+  assert.ok(mappedClaims(result.text, result.citations, [{ ...source, text }]));
+  for (const variant of [
+    text.replace('Delta', 'Beta'),
+    text.replace('thousands', 'millions'),
+    text + '\n| Sales and hospitality | 2 | 6 | 4 |',
+    text.replace('2021', '2022'),
+  ])
+    assert.equal(periodAnswer(query, [{ ...source, text: variant }])?.blocked, true);
+});
+
+test('an exact absent field cannot be answered with generic topical evidence', () => {
+  const lines = [{ text: 'Consult the user manual for processor instructions.', source: 1 }];
+  assert.deepEqual(focus('Which exact processor version does it require?', lines), []);
+  assert.deepEqual(focus('How much did Beta spend on advertising in 2022?', lines), []);
+});
+
+test('a split definition stays ordered with its original source offsets', () => {
+  const left = { ...source, page: 4, text: 'Shared service. This is reserved for a specific' };
+  const right = { ...left, id: 2, part: 2, text: 'group of researchers with access approval.' };
+  const lines = [
+    { source: 2, text: right.text },
+    { source: 1, text: 'Shared service.' },
+    { source: 1, text: 'This is reserved for a specific' },
+  ];
+  const question = 'Who is the shared service intended for?';
+  assert.deepEqual(focus(question, lines, [left, right]), [lines[1], lines[2], lines[0]]);
+  assert.ok(!focus(question, lines, [left, { ...right, recordId: 'other' }]).includes(lines[0]));
+});
+
+test('PDF footer cannot invalidate an otherwise grounded sentence', () => {
+  const s = {
+    ...source,
+    page: 4,
+    text: 'The clock register stores the value of the current\n\ncycle and the previous value\n\nREFERENCE MANUAL [VERSION 4.2]\n\nWWW.EXAMPLE.ORG',
+  };
+  const lines = indexEvidence([s]);
+  assert.ok(!lines[0].text.includes('REFERENCE'));
+  const picked = readLineSelection('{"lines":[1]}', lines, [s]);
+  assert.equal(picked.state, 'answered');
+});
+
+test('dated comparisons retain alternate claims and fall back if a period is not grounded', () => {
+  const lines = [
+    'Rental costs in 2021 were low.',
+    'Rental costs rose in 2022.',
+    'Rental costs in 2022 were disputed.',
+    'The office opened in 2021.',
+  ].map((text, i) => ({ source: i + 1, text }));
+  const q = 'Compare rental costs in 2021 and 2022.';
+  assert.deepEqual(datedFocus(q, lines), lines.slice(0, 3));
+  assert.deepEqual(datedFocus(q, [lines[0], lines[3]]), [lines[0], lines[3]]);
 });

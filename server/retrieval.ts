@@ -113,6 +113,11 @@ export class Retrieval {
     }).sort({ updatedAt: -1 }).limit(50).lean();
     signal?.throwIfAborted();
     if (!spaceId && !passages.length && !resolved.length) return [];
+    // Contrast the two subjects independently in the existing embedding batch.
+    // Keep the complete question for joint ranking and final verification.
+    const contrast = spaceId && !components.length && strategy === 'hybrid' &&
+      /^contrast (.+?) with (.+?)\??$/i.exec(query.trim());
+    if (contrast) components = contrast.slice(1);
     let vector: number[] = [];
     let componentVectors: number[][] = [];
     if (needsVector) {
@@ -164,14 +169,38 @@ export class Retrieval {
       ranked.unshift(...exact.slice(0, this.topK).map(passage =>
         ({ ...passage, keyword: 1, score: 1, semantic: null })));
     }
-    const byPart = components.flatMap((part, i) => rank(part, componentVectors[i] ?? [], passages, 1, strategy, { ...defaultRelevance, lexicalRerank: 0.25 }));
+    const byPart = components.flatMap((part, i) => {
+      const sized = contrast && /\b(?:size|length|capacity)\b/i.test(part);
+      const hits = rank(part, componentVectors[i] ?? [], passages, sized ? 12 : 1,
+        strategy, { ...defaultRelevance, lexicalRerank: 0.25 });
+      // A mention of a size without its value cannot support a comparison.
+      // Prefer a measured passage in the same record, without dropping the
+      // ordinary hybrid results from the remaining slots.
+      const measured = sized && hits.find(p=>p.recordId===hits[0].recordId &&
+        !/^\s*(?:\/\/|\x60\x60\x60)/m.test(p.text) &&
+        /\b\d+(?:\.\d+)?\s*(?:[kmgt]i?b|bytes?|bits?|mm|cm|meters?|liters?)\b/i.test(p.text));
+      return measured ? [measured] : hits.slice(0,1);
+    });
     const selected = new Map<string, typeof ranked[number]>();
     for (const passage of [...byPart, ...ranked]) {
       const key = passage.passageId ?? `${passage.kind}:${passage.recordId}:${passage.part}`;
       if (!selected.has(key)) selected.set(key, passage);
     }
+    const shortlist = [...selected.values()].slice(0, this.topK);
+    // Preserve date provenance on split PDF pages without displacing a hit.
+    // Only the original header is exposed, with its own passage ID.
+    if (spaceId && strategy==='hybrid' && /\b(?:compare|between)\b/i.test(query) && /\b(?:19|20)\d\d\b/.test(query)) {
+      for (const hit of shortlist.slice()) {
+        if (!hit.page || /\b(?:19|20)\d\d\b/.test(hit.text)) continue;
+        const parent = passages.find(p=>p.recordId===hit.recordId && p.page===hit.page &&
+          p.part===hit.part-1 && /^For release [^\n]{1,90}\b(?:19|20)\d\d\s*$/im.test(p.text.split('\n')[0]));
+        if (!parent || shortlist.some(p=>p.passageId===parent.passageId)) continue;
+        const text=parent.text.split('\n')[0];
+        if(query.includes(text.trim().slice(-4))) shortlist.push({...parent,text,keyword:0,semantic:null,score:0});
+      }
+    }
     onRank?.(performance.now()-rankStart);
-    return [...selected.values()].slice(0, this.topK).map(({ embedding: _embedding, similarity:_similarity, ...source }, index) => ({
+    return shortlist.map(({ embedding: _embedding, similarity:_similarity, ...source }, index) => ({
       ...source, id: index + 1,
     }));
   }

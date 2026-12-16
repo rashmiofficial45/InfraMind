@@ -101,15 +101,59 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
     /\b(how|steps|procedure|explain|summarize)\b/i.test(query)
       ? 0.08
       : 0;
+  // Prefer explicit list definitions to incidental mentions of a term.
+  // Only re-order already eligible passages, including adjacent list pages.
+  const lookup = /\b(?:which|what|different from|difference between)\b/i.test(query);
+  const acronym = /\b([A-Z][A-Z0-9]{1,9})\s+stand for\b/.exec(query)?.[1];
+  const labelScore = (p: typeof anchor) => {
+    if (!lookup || !p.page) return 0;
+    if (acronym && p.text.includes('(' + acronym + ')')) return .6;
+    // A running page header can be a near-perfect lexical match.
+    if (/^(?:\d+ )?[A-Z][A-Z\d :()–-]{8,} \d+$/.test(p.text.trim())) return -.6;
+    const labels = [...p.text.matchAll(/^- ([\p{L} -]{2,40}): /gmu)];
+    if (labels.some((m) => query.toLowerCase().includes(m[1].toLowerCase()))) return 0.25;
+    return labels.length &&
+      anchor?.recordId === p.recordId &&
+      anchor.section &&
+      p.section === anchor.section &&
+      Math.abs(p.part - anchor.part) === 1 &&
+      /^which\b/i.test(query)
+      ? 0.18
+      : 0;
+  };
   const sorted = rows
-    .map(row => ({ row, score: weight(row) + neighbor(row) }))
+    .map((row) => ({ row, score: weight(row) + neighbor(row) + labelScore(row) }))
     .sort((a, b) => b.score - a.score)
-    .map(entry => entry.row);
+    .map((entry) => entry.row);
   const chosen: typeof rows = [];
   const seen = new Set<string>();
   const compare = /\b(compare|contrast|conflict|contradict|both|versions|documents|files)\b/i.test(query);
-  const representatives = new Set<string>();
-  if (compare)
+  // For a pair of distinct dated events, prefer a passage bearing each
+  // complete date over an unrelated table that happens to share a year.
+  const dates = [...query.matchAll(/\b(January|February|March|April|May|June|July|August|September|October|November|December) ((?:19|20)\d\d)\b/gi)];
+  if (dates.length === 2 && /\brespectively\b/i.test(query) && k >= 2) {
+    const targets = dates.map(([,month,year],i)=>{
+      const date = new RegExp('\\b'+month+'(?: \\d{1,2},?)? '+year+'\\b','i');
+      const part = query.replace(dates[1-i][0],'').replace(/\brespectively\b/i,'');
+      const matches = rank(part,vector,indexed.filter(p=>date.test(p.text)),indexed.length);
+      // Prefer a dated header with the event itself over a stray date.
+      const subjects = (part.toLowerCase().match(/[a-z]{4,}/g) ?? [])
+        .filter(w=>w!==month.toLowerCase() && !/^(what|when|which|from|were|that|with|compare)$/.test(w))
+        .map(w=>w.replace(/(?:es|ed|ing|s)$/,'')).filter(w=>w.length>=3);
+      const headers = matches.filter(p=>date.test(p.text.split('\n',1)[0]));
+      const event = headers.find(p=>subjects.some(w=>p.text.toLowerCase().includes(w)));
+      return event ?? headers[0] ?? matches[0];
+    });
+    if (targets.every(Boolean) && targets[0].recordId !== targets[1].recordId) {
+      for (const p of targets) {
+        chosen.push(p);
+        seen.add(p.recordId+'|'+p.text);
+      }
+    }
+  }
+  const paired = new Set(chosen.map(p=>p.recordId));
+  const representatives = new Set(paired);
+  if (compare && !paired.size)
     for (const p of sorted) {
       if (representatives.size >= Math.min(k, 3)) break;
       if (!representatives.has(p.recordId)) {
@@ -119,6 +163,7 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
       }
     }
   for (const p of sorted) {
+    if (paired.size && !paired.has(p.recordId)) continue;
     if (chosen.length === k) break;
     const id = p.recordId + '|' + p.text;
     if (!seen.has(id)) {
