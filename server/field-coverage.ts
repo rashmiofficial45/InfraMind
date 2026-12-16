@@ -23,6 +23,19 @@ export function fieldCoverage(question: string, lines: Line[]) {
   const titles = [...new Set(lines.map(l => normalize(plainTitle(l.title))))].filter(Boolean);
   const groups: Line[][] = [];
   const scoped = (title: string) => lines.filter(l => normalize(plainTitle(l.title)) === title);
+  // Parallel role statements across documents are evidence for a request
+  // about both subjects only if the two attributions can be distinguished.
+  const roles=/\b(coordinator|director|manager|inspector|supervisor|reviewer)s?\b/i.exec(q);
+  if(roles && /\b(?:both|each)\b/i.test(q) && /^(?:who|name|list|give)\b/i.test(q) &&
+      !/\b(?:contact|phone|number|email|former|previous|except|when|date)\b/i.test(q)){
+    const key=roles[1].toLowerCase();
+    const hits=lines.filter(l=>contains(l.text,key) &&
+      /^The [a-zA-Z -]+ is \p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+\.$/u.test(l.text));
+    if(hits.length===2 && hits[0].title!==hits[1].title &&
+      hits.every(l=>normalize(l.text).includes(key+' is ') && !/\b(?:team|group|unit|office|acting|interim)\b/i.test(l.text)) &&
+      lines.filter(l=>normalize(l.text).includes(key+' is ')).length===2)
+      return {ids:hits.map(l=>l.line),count:2};
+  }
   const owner = /^who owns (.+)$/i.exec(q);
   if (owner) {
     const name = normalize(owner[1]);

@@ -1,6 +1,6 @@
 import { coversQuarters, explicitPair, pdfSupport, proseWindow, compactFacts, datedFocus, definition, focus, statusQuote, supportedScope } from './claim-evidence.js';
 import { eventDate } from './document-tree.js';
-import { annualComparison, annualValue, mappedClaims, periodAnswer } from './table-facts.js';
+import { quarterlyAnswer, statementAnswer, annualComparison, annualValue, mappedClaims, periodAnswer } from './table-facts.js';
 import { disagreement } from './disagreement.js';
 import { evidenceGroups, fieldCoverage } from './field-coverage.js';
 import type { ExecutionDetails } from '../shared/execution.js';
@@ -404,7 +404,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           await send('sources', { sources });
 
           const evidenceStarted = performance.now();
-          const table = input.spaceId && !incidentContext ? periodAnswer(queryPlan.resolved,sources)
+          const table = input.spaceId && !incidentContext ? periodAnswer(queryPlan.resolved,sources) ?? quarterlyAnswer(question,sources) ?? statementAnswer(question,sources)
             ?? (input.fileId ? annualValue(queryPlan.resolved,sources) : annualComparison(queryPlan.resolved,sources)) : undefined;
           const computed = (input.spaceId && !incidentContext ? countAnswer(question,sources,presentation) : undefined) ?? table ?? (tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
             : (!incidentContext && !demo ? derivedAnswer(queryPlan.resolved, sources, presentation) : undefined)
@@ -441,7 +441,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           } else if (computed) {
             answer = computed.text;
             citations = computed.citations;
-            state = table?.blocked ? 'abstained' : 'partial' in computed && computed.partial ? 'partial' : 'answered';
+            state = table && "blocked" in table && table.blocked ? 'abstained' : 'partial' in computed && computed.partial ? 'partial' : 'answered';
             if (state === 'answered') coveredParts = requestedParts;
             observe('Calculation and citation verification', evidenceStarted);
           } else if (packet) {
@@ -537,7 +537,13 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
         if (lookup && state === 'abstained' && answer === abstention) return outside(lookup);
         const cited = sources.filter(source => citedIds.has(source.id));
         const pair=explicitPair(queryPlan.original);
-        const missingEntity=pair && pair.slice(2).some(name=>!cited.some(s=>
+        const mentioned = sources.filter(s => {
+          const title = s.title.replace(/\.pdf$/i,'').toLowerCase();
+          return title.length>=3 && (' '+queryPlan.original.toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ').includes(' '+title+' ');
+        });
+        const missingDocument = new Set(mentioned.map(s=>s.recordId)).size>=2 &&
+          mentioned.some(s=>!cited.some(c=>c.recordId===s.recordId));
+        const missingEntity=missingDocument || pair && pair.slice(2).some(name=>!cited.some(s=>
           new RegExp('\\b'+name+'\\b','i').test(s.title+' '+citations.filter(c=>c.sourceId===s.id)
             .flatMap(c=>c.ranges.map(r=>s.text.slice(r.start,r.end))).join(' '))));
         // A single file cannot substantiate an explicit two-document

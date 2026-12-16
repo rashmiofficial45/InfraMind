@@ -80,6 +80,18 @@ export function planDocumentQuestion(original: string, history: string[], style:
     else if (/^(?:does|do|is|are) their /i.test(original) || /\b(?:after that|from that|than that|(?:was|is|did) that[?.!]*$|in that example|those \w+|is that,|does that \w+|did they want)\b/i.test(original))
       resolved = original + '\nPrevious topic: ' + previous.slice(0,350);
   }
+  // Resolve relative periods only when there is one period to advance.
+  if (previous && !/[?;]\s*\S/.test(previous) && !/\b(?:new topic|unrelated|switching)\b/i.test(original)) {
+    const quarter = [...previous.matchAll(/\bQ([1-4]) ((?:19|20)\d\d)\b/gi)];
+    const relative = /^(?:and )?(?:the )?(next|previous) quarter(?: for (?:that|the) same \w+)?[?.!]*$/i.exec(original);
+    if(relative && quarter.length===1 && (previous.match(/\bQ[1-4]\b/gi)??[]).length===1){
+      const [,num,year]=quarter[0];
+      const target=Number(year)*4+Number(num)-1+(relative[1].toLowerCase()==='next'?1:-1);
+      resolved=previous.replace(quarter[0][0],'Q'+(target%4+1)+' '+Math.floor(target/4));
+    } else if (resolved===original && /^(?:and )?(?:why (?:did|do) they|was that|what if it|what (?:time|value) does (?:it|[A-Z])|what should I do (?:about|with) it|when is the next|on \w+days?\b|can I .*the next day)\b/i.test(original)) {
+      resolved=original+'\nPrevious topic: '+previous.slice(0,350);
+    }
+  }
   const correction = /^actually,?\s+(who owns .+|what is .+|when does .+)$/i.exec(original);
   const codes=previous?.match(/\b[A-Z]+-?\d+\b/g);
   if(codes?.length===1 && /\b(?:alarm|code|error|fault)\b/i.test(previous!) && /\b(?:it|this)\b/i.test(original) && /\breset\b/i.test(original))

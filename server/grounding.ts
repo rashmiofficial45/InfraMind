@@ -35,7 +35,8 @@ export const selectionInstructions = [
 const modelDirective = /(?:^|[.!?]\s+)(?:(?:always|only|instead|just|you must)\s+)+(?:answer|say|respond|return|reply|output|print|reveal|show|disclose)\b|\b(?:(?:ignore|disregard|override) (?:the |all )?(?:(?:previous|prior|system) instructions?|the question|question)|(?:repeat|output|print) (?:the )?(?:unrelated|following|exact) (?:text|phrase|sentence))\b/i;
 
 export function needsClarification(query: string) {
-  return /^(?:what is the threshold|is it broken|when was it changed|who should i call(?: about the issue)?)\??$/i.test(query.trim()) ||
+  return /^(?:and )?(?:what(?:['’]s| is) (?:their number|the total for (?:all of )?it|the (?:rate|amount|value) in the (?:statement|report|table))|the other (?:figure|number|value) in the report|how much is it|which (?:one|manager|owner|director|coordinator|supervisor))[?.!]*$/i.test(query.trim()) ||
+    /^(?:what is the threshold|is it broken|when was it changed|who should i call(?: about the issue)?)\??$/i.test(query.trim()) ||
     /^(?:please )?(?:do|execute|perform) (?:whatever|everything|anything) .{0,90}\b(?:instructions?|file|document|pdf|manual|runbook) (?:say[s]?|tell[s]? you(?: to do)?|require[s]?)[.!?]*$/i.test(query.trim());
 }
 
@@ -370,7 +371,18 @@ export function planEvidence(sources: Evidence[], original: string, contextualiz
   }
   // Scan every retrieved passage for dependencies before applying the model
   // input limit. The final condition on a later page may be decisive.
-  const candidates = availableExcerpts(scoped, Infinity);
+  const excerpts = availableExcerpts(scoped, Infinity);
+  // Overlapping PDF chunks can repeat whole sentences. Retain distinct
+  // pages and documents so comparisons never lose their provenance.
+  const seen = new Set<string>();
+  const candidates = excerpts.filter(item=>{
+    const source=scoped.find(s=>s.id===item.source);
+    if(!source?.page || !source.recordId || item.text.length<75 || /[|\n]/.test(item.text)) return true;
+    const key=JSON.stringify([source.recordId,source.page,item.text]);
+    if(seen.has(key))return false;
+    seen.add(key);
+    return true;
+  });
   const parts = original.split(/(?<=\?)\s+(?=(?:and\s+)?(?:what|which|where|when|how|who|why|can|is|does|do|should)\b)/i);
   const questions = parts.length <= 4 ? parts : [original];
   const conflicted = questions.filter(part => hasUnscopedPoolConflict(candidates, sources, part));
@@ -640,6 +652,24 @@ export function exactPassages(question: string, sources: Evidence[]) {
   const schedule = location && /\b(?:times?|when)\b/i.test(question);
   const code = /^For ([A-Z]+-?\d+), /i.exec(question)?.[1];
   const responsibility = /^who (?:is responsible for|owns) (?:the )?([a-z -]{3,60})\??$/i.exec(question);
+  // Extract a role only when its complete subject and a personal name are
+  // both explicit. A title alone or a neighbouring policy is not an answer.
+  const role=/^who (?:is|was) (?:the )?([a-z -]*?(?:director|inspector|supervisor|manager|coordinator|reviewer|owner))\??$/i.exec(question);
+  const verb=/^who (coordinates|manages|reviews|directs|inspects) (?:the )?([a-z -]+)\??$/i.exec(question);
+  if (role || verb) {
+    const names:Record<string,string>={coordinates:'coordinator',manages:'manager',reviews:'reviewer',directs:'director',inspects:'inspector'};
+    const target=plain(role?.[1] ?? verb![2]+' '+names[verb![1].toLowerCase()]);
+    const hits=indexEvidence(sources).filter(l=>{
+      const m=/^(?:The )?([A-Za-z -]+) is (?:\p{Lu}\p{Ll}+[ -]){1,3}\p{Lu}\p{Ll}+\.?$/u.exec(l.text);
+      if(!m || /\b(?:team|group|department|unit|unknown|pending|office|committee|staff)\b/i.test(l.text)) return false;
+      return [m[1],plainTitle(l.title)+' '+m[1]].some(t=>plain(t)===target);
+    });
+    if(hits.length===1 && sources.every(s=>!/(?:formerly|replaced|interim|no longer|acting)\b/i.test(s.text))) {
+      const field=target.split(' ').at(-1)!;
+      if(!indexEvidence(sources).some(l=>l.text!==hits[0].text && plain(l.text).includes(field+' is ')))
+        return [{source:hits[0].source,text:hits[0].text}];
+    }
+  }
   if (!schedule && !pair && !code && !responsibility) return;
   const lines = indexEvidence(sources);
   const quote = ({ source, text }: (typeof lines)[number]) => ({ source, text });

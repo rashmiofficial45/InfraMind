@@ -167,6 +167,26 @@ export function supportedScope(question: string, citations: Citation[], sources:
     return plain(c.ranges.map((r) => passage?.text.slice(r.start, r.end)).join(' '));
   });
   if (!coversQuarters(question,evidence)) return false;
+  const [current,previous]=question.split('\nPrevious topic: ');
+  const body=evidence.join(' ');
+  const contact=/\b(phone|telephone|fax|extension|mobile|office) (?:number|no\.)\b/i.exec(current);
+  if (contact) {
+    const field=contact[1].toLowerCase();
+    const pattern=field==='phone'||field==='telephone'?'phone|telephone|tel':field==='extension'?'extension|ext':field;
+    if (!new RegExp('\\b(?:'+pattern+')\\b.{0,24}\\d{2,}').test(body)) return false;
+  }
+  if (/\be-?mail (?:address|id)\b/i.test(current) && !/[^\s@]+@[^\s@]+\.\w+/.test(body)) return false;
+  if (/\bbasis points?\b/i.test(current) && !/\d|(?:half|quarter|point|percent)/.test(body)) return false;
+  const relation=/^who (coordinates|manages|directs|inspects|reviews)\b/i.exec(current);
+  if(relation && !body.includes(relation[1].toLowerCase().replace(/(?:ates|es|s)$/,'').slice(0,6)))return false;
+  if(previous){
+    const prior=contentWords(previous);
+    const relevant=citations.some(c=>{
+      const source=sources.find(s=>s.id===c.sourceId);
+      return source && [...contentWords(source.title+' '+source.text)].some(t=>prior.has(t) && !/^(?:what|how|when|where|which|does|its|was|they|why)$/.test(t));
+    });
+    if(prior.size>=3 && !relevant)return false;
+  }
   const literals = phrases(question),
     periods = years(question);
   if (
@@ -477,8 +497,8 @@ export function pdfSupport(question: string, lines: {text:string;source?:number}
 // Limit long prose prompts to passages around strong matches. Keep every
 // tied match, local qualifiers and evidence for each distinct query term.
 export function proseWindow<T extends {source:number;text:string}>(question:string, lines:T[]) {
-  if (lines.length < 9 || /[|`]|\b(?:steps|list|all|procedure|summarize|calculate|how|why|size|length|formula|instead|count|criteria|two|three|four|five|six|seven|eight|nine|ten|both|compare|contrast|versus|explain)\b/i.test(question) ||
-      lines.some(l=>/[|`]|^\s*(?:[-*#>]|\d+[.)]\s)/m.test(l.text))) return lines;
+  if (lines.length < 8 || /[|\x60]|\b(?:steps|list|all|procedure|summari[sz]e|safety|instructions|except|unless|formula|criteria)\b/i.test(question) ||
+      lines.some(l=>/[|\x60]|^\s*(?:[-*>]|\d+[.)]\s)/m.test(l.text))) return lines;
   const terms = [...contentWords(question.replace('\nPrevious topic: ', ' '))];
   const matches = lines.map(l=>{
     const tokens = contentWords(l.text);
@@ -495,6 +515,11 @@ export function proseWindow<T extends {source:number;text:string}>(question:stri
   }
   const covered = new Set([...keep].flatMap(i=>matches[i]));
   if (matches.some(m=>m.some(t=>!covered.has(t)))) return lines;
+  // Do not let a lexical leader displace a second source in a comparison.
+  if (/\b(?:compare|both|each|contrast|versus)\b/i.test(question)) {
+    const keptSources=new Set([...keep].map(i=>lines[i].source));
+    if (lines.some((l,i)=>matches[i].length && !keptSources.has(l.source))) return lines;
+  }
   return lines.filter((_,i)=>keep.has(i));
 }
 
