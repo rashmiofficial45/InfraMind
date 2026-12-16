@@ -38,7 +38,7 @@ incidentRoutes.patch('/:id', allow('admin', 'operator'), async (req, res) => {
   ensureResolution(changes.status ?? current.status, changes.resolution ?? current.resolution ?? '');
   const result = await Incident.findOneAndUpdate({ _id: id, updatedAt: current.updatedAt }, {
     $set: changes, $unset: { embedding: '', embeddingModel: '' },
-  }, { new: true }).select(incidentFields).lean();
+  }, { returnDocument: 'after' }).select(incidentFields).lean();
   if (!result) throw new HttpError(409, 'The incident changed. Refresh it and try again.');
   res.json(result);
 });

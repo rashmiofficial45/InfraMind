@@ -119,7 +119,7 @@ adminRoutes.post('/users', async (req, res) => {
 adminRoutes.patch('/users/:id', async (req, res) => {
   const id = parse(objectId, req.params.id);
   const { role, disabled } = parse(z.object({ role: z.enum(['operator', 'viewer']), disabled: z.boolean() }), req.body);
-  const user = await User.findOneAndUpdate({ _id: id, role: { $ne: 'admin' } }, { role, disabled }, { new: true })
+  const user = await User.findOneAndUpdate({ _id: id, role: { $ne: 'admin' } }, { role, disabled }, { returnDocument: 'after' })
     .select('email role disabled').lean();
   if (!user) throw new HttpError(404, 'Managed account not found.');
   if (disabled) await Session.deleteMany({ userId: id });

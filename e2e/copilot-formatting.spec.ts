@@ -16,7 +16,7 @@ test('a saved legacy DNS answer opens with readable sections, table, command flo
   }));
   const question = 'Do I need to set CNAME for each deployment?';
   const summary = { _id: '2'.repeat(24), title: question, updatedAt: '2026-12-08T00:00:00Z' };
-  const saved: Conversation = { ...summary, turns: [{ question, answer: `${setup}\n\n[1]\n\n${deployment}\n\n[2]`, state: 'answered', sources }] };
+  const saved: Conversation = { ...summary, turns: [{ question, answer: `${setup}\n\n[1]\n\n${deployment}\n\n[2]\n\n$$x^2$$`, state: 'answered', sources }] };
   await page.route('**/api/conversations?scope=all', route => route.fulfill({ json: [summary] }));
   await page.route(`**/api/conversations/${summary._id}`, route => route.fulfill({ json: saved }));
 
@@ -37,6 +37,7 @@ test('a saved legacy DNS answer opens with readable sections, table, command flo
   await expect(answer.locator('pre code')).toHaveText('Commit → Push → Deploy');
   await expect(answer).not.toContainText('### Case D');
   await expect(answer.getByRole('heading', { name: 'Case D — Connecting external' })).toHaveCount(0);
+  await expect(answer.locator('math msup')).toHaveCount(1);
   const citation = answer.getByRole('button', { name: 'Source 1: DNS guide' });
   await expect(page.getByRole('combobox',{name:/Answer (source|style)/})).toHaveCount(0);
   const modes = page.getByRole('group',{name:'Answer format'});

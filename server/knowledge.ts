@@ -240,7 +240,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       await SpaceChunk.deleteMany({documentId:paused._id,revision,part:{$gt:resume}});
     }
     timing.stage = 'persistence';
-    const doc = paused ? await Document.findOneAndUpdate({_id:paused._id,status:'paused'},{$set:{status:'indexing'}},{new:true}) : await Document.create({
+    const doc = paused ? await Document.findOneAndUpdate({_id:paused._id,status:'paused'},{$set:{status:'indexing'}},{returnDocument: 'after'}) : await Document.create({
       ...(spaceId && {pendingRevision:revision,indexVersion:currentIndexVersion,pages:plan.pages,unindexedPages:plan.unindexedPages}),
       title, spaceId, parts: plan.chunks.length, status: 'indexing', embeddingModel, visibility, sampleKey,
       sourceKind: source.kind, sourceBytes: source.bytes, sourceDigest: digest,
@@ -255,7 +255,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       signal.throwIfAborted();
       const published = await Document.findOneAndUpdate({ _id: doc._id, status: 'indexing' }, {
         $set: { ...publishedFields(plan, revision), status: 'ready' }, $unset:{indexedParts:1,pendingRevision:1,indexedPage:1},
-      }, { new: true }).select(recordFields);
+      }, { returnDocument: 'after' }).select(recordFields);
       if (!published) throw new HttpError(409, 'The document changed during indexing. Upload it again.');
       return { created: true, record: documentRecord(published, embeddingModel) };
     } catch (error) {
@@ -393,7 +393,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
         const swapped = await Document.findOneAndUpdate(staged, {
           $set: publishedFields(plan, revision),
           $unset: { reindex: 1, reindexFailed: 1 },
-        }, { new: true }).select(recordFields);
+        }, { returnDocument: 'after' }).select(recordFields);
         if (!swapped) throw new HttpError(409, 'The document changed during re-indexing. Refresh and retry.');
         published = swapped;
       } catch (error) {

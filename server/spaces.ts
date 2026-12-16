@@ -64,7 +64,7 @@ export function spaceRoutes(ai: Ollama) {
   router.patch('/:id', writes, async (req, res) => {
     const _id = parse(objectId, req.params.id);
     const space = await Space.findOneAndUpdate({ _id, ownerId: account(req)._id },
-      { $set: spaceName(req.body) }, { new: true }).select('name');
+      { $set: spaceName(req.body) }, { returnDocument: 'after' }).select('name');
     if (!space) throw new HttpError(404, 'Space not found.');
     res.json(space);
   });
