@@ -1,6 +1,4 @@
-# Document intelligence on the 3.0 branch
-
-The starting point was the measured 2.5 candidate at `0708fcb`. Later public lookup experiments remain in their own Git history. Neither model nor the production database needs replacement.
+# Document intelligence in 3.1
 
 ```mermaid
 flowchart LR
@@ -41,9 +39,9 @@ MongoDB filters by identity, space, file and active revision. Space retrieval st
 
 The planner carries limited references forward, including a previous year after a single explicit year. It does not reconstruct arbitrary conversation state. Evidence selection uses direct extraction, verified calculations or model-selected lines. The period calculator requires an explicit row, two years and compatible units in recognizable Markdown tables. It rejects ambiguous inputs and separates the derived result from cited operands. It cannot infer fiscal periods from a flattened multi-level header. Cross-file calculations require comparable reporting bases.
 
-Returned private answers pass a marker and nonempty range check against retrieved passages. This catches detached references and invalid offsets. It cannot establish that every sentence answers the question, that a period is correct, or that the selection is exhaustive. Inspect the excerpt before relying on consequential results. See [staging evidence](../evaluation/documents30/README.md) for observed failures.
+Returned private answers pass a marker and nonempty range check against retrieved passages. This catches detached references and invalid offsets. It cannot establish that every sentence answers the question, that a period is correct, or that the selection is exhaustive. Inspect the excerpt before relying on consequential results.
 
-## Corrections after the first staging pass
+## Period comparisons and follow-ups
 
 The PDF reader can now join multi-line dates below centered period headings and associate right-aligned numeric cells with the corresponding full or interim period. It requires regular spacing and at least two complete data rows. It stops at an ambiguous row. For one selected file, an exact annual row lookup also checks year, period, scale and qualifiers. It retains footnote markers and avoids assuming a currency when the cell has none. This does not interpret the footnote itself. Mixed fractions stay intact when emphasized.
 
