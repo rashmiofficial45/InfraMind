@@ -212,5 +212,15 @@ test('split period headers stay attached to right-aligned values and superscript
   const text = await extract(commands);
   assert.match(text,/Three Months Ended March 31, 2025 .*Six Months Ended March 31, 2025/);
   assert.match(text,/Income\s*1 \| 1200 \| 1201 \| 1202 \| 1203/);
+  const sparse = commands.filter(c => !c.includes('(601)'));
+  assert.match(await extract(sparse), /Costs \| 600 \|  \| 602 \| 603/);
   assert.doesNotMatch(await extract(commands.slice(0,-1)), /\| ---/);
+});
+
+test('a later paint pass restores missing negations and signed quantities in reading order',async()=>{
+  const text=await extract([line('Users',50,710),line('delete records.',140,710),
+    line('Inventory is',50,690),line('units.',142,690),
+    line('must not',87,710,'F2'),line('-12.5',113,690,'F2')]);
+  assert.match(text,/Users must not delete records\./);
+  assert.match(text,/Inventory is -12\.5 units\./);
 });

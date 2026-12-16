@@ -80,7 +80,26 @@ function textRows(spans: Span[]) {
     if (row && Math.abs(span.y - row[0].y) <= 1.8 && span.x >= row.at(-1)!.x - 1) row.push(span);
     else rows.push([span]);
   }
-  return rows.map(makeRow);
+  // A separate font or paint pass can emit whole words after the paragraph.
+  // Reinsert only disjoint fragments on the same baseline. Never globally
+  // sort the page (that can interleave columns) or merge overprinted text.
+  const baselines = new Map<number, Span[]>();
+  const ordered: Span[][] = [];
+  for (const row of rows) {
+    const key = Math.round(row[0].y * 10);
+    const prior = baselines.get(key);
+    if (prior && row[0].x < prior.at(-1)!.right &&
+        (row[0].x >= prior[0].x || Math.abs(row[0].right - prior[0].x) < row[0].size * .8)) {
+      const merged = [...prior, ...row].sort((a,b) => a.x - b.x);
+      if (merged.every((span,i) => !i || span.x >= merged[i-1].right - .5)) {
+        prior.splice(0, prior.length, ...merged);
+        continue;
+      }
+    }
+    baselines.set(key, row);
+    ordered.push(row);
+  }
+  return ordered.map(makeRow);
 }
 
 function bodyFontSize(rows: Row[]) {
@@ -185,7 +204,7 @@ function periodGrid(rows: Row[], start: number) {
     if (label.length + values.flat().length !== spans.length) break;
     const cells = values.map(v => v.length ? joinSpans(v) : '');
     const name = joinSpans(label);
-    if (cells.every(c => /^[$€£₹]?\s*(?:\(?-?[\d,.]+%?\)?|[—–-])$/.test(c))) dataRows++;
+    if (cells[0] && cells.at(-1) && cells.every(c => !c || /^[$€£₹]?\s*(?:\(?-?[\d,.]+%?\)?|[—–-])$/.test(c))) dataRows++;
     else if (!(name.endsWith(':') && cells.every(c => !c))) break;
     grid.push([name, ...cells]);
     i = next;
