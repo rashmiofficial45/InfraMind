@@ -36,7 +36,7 @@ export function selectionGoal({ style, format }: Presentation) {
     : format === 'briefing' ? ' Start with the main point and select up to three essential supporting lines.'
     : format === 'table' ? ' Include complete matching rows, labels and values.'
     : format === 'by source' ? ' Include support from each relevant source.' : '';
-  return goal + focus + (style === 'direct' ? '' : ' Prefer several relevant lines over one isolated sentence. Do not pad.') +
+  return goal + focus +
     (format ? '\nRequested answer format: ' + format : '');
 }
 

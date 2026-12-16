@@ -1,6 +1,6 @@
-import { definition, focus, statusQuote, supportedScope } from './claim-evidence.js';
+import { pdfSupport, proseWindow, compactFacts, datedFocus, definition, focus, statusQuote, supportedScope } from './claim-evidence.js';
 import { eventDate } from './document-tree.js';
-import { annualValue, mappedClaims, periodAnswer } from './table-facts.js';
+import { annualComparison, annualValue, mappedClaims, periodAnswer } from './table-facts.js';
 import { disagreement } from './disagreement.js';
 import { evidenceGroups, fieldCoverage } from './field-coverage.js';
 import type { ExecutionDetails } from '../shared/execution.js';
@@ -405,17 +405,30 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
 
           const evidenceStarted = performance.now();
           const table = input.spaceId && !incidentContext ? periodAnswer(queryPlan.resolved,sources)
-            ?? (input.fileId ? annualValue(queryPlan.resolved,sources) : undefined) : undefined;
+            ?? (input.fileId ? annualValue(queryPlan.resolved,sources) : annualComparison(queryPlan.resolved,sources)) : undefined;
           const computed = table ?? (tasks.numeric ? numericAnswer(tasks.numeric, sources, presentation)
             : (!incidentContext && !demo ? derivedAnswer(queryPlan.resolved, sources, presentation) : undefined)
               ?? durationComparison(queryPlan.resolved, sources, presentation));
           const plan = planEvidence(computed ? [] : sources, queryPlan.resolved.split('\n')[0], question);
           const scoped = !computed && parts.length ? planComponentEvidence(sources, parts) : undefined;
-          const simple = input.fileId && !scoped && !plan.partial && !plan.missingClaim && !plan.conflict && plan.lines.length && queryPlan.resolved===question;
-          if(simple) plan.lines=focus(question,plan.lines);
+          const focusable = !scoped && !plan.partial && !plan.missingClaim && !plan.conflict && plan.lines.length;
+          const simple = input.fileId && focusable && queryPlan.resolved===question;
+          if (simple) plan.lines = focus(question, plan.lines, sources);
+          if (input.spaceId && focusable) plan.lines = datedFocus(question, plan.lines);
+          const compact = input.spaceId && focusable && !tasks.numeric && !incidentContext && !plan.support
+            ? compactFacts(question, plan.lines, sources) : undefined;
+          if (compact) plan.lines = compact.lines;
+          const pdf = input.spaceId && focusable && !tasks.numeric && !incidentContext && sources.every(s=>s.page);
+          if (pdf && !plan.support && !compact?.quotes) {
+            if (!pdfSupport(question,plan.lines,sources)) plan.lines = [];
+            else if (!compact) plan.lines = proseWindow(question,plan.lines);
+            // Line IDs are local to the final prompt. Source IDs and quote
+            // offsets must remain unchanged after filtering or sorting.
+            plan.lines = plan.lines.map((line,i)=>({...line,line:i+1}));
+          }
           const date = !computed && input.fileId ? eventDate(queryPlan.resolved, sources) : undefined;
-          const packet = !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
-            !scoped?.groups.every(group => group.ids.length) && (date ?? (simple ? definition(question,sources) ?? statusQuote(question,plan.lines) : undefined) ?? plan.support);
+          const packet = !((simple || pdf) && !plan.lines.length) && !tasks.numeric && !computed && !incidentContext && !plan.conflict &&
+            !scoped?.groups.every(group => group.ids.length) && (compact?.quotes ?? date ?? (simple ? definition(question,sources) ?? statusQuote(question,plan.lines) : undefined) ?? plan.support);
           if (plan.conflict && !plan.lines.length) {
             answer = 'The matching runbooks document different connection pool sizes. Specify the service or environment.';
           }
@@ -449,7 +462,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             const groups = scoped ? undefined : evidenceGroups(question, plan.lines);
             if (fields) requestedParts = fields.count;
             if (groups) requestedParts = groups.length;
-            const unique = scoped && scoped.groups.every(group => group.ids.length <= 1)
+            const unique = scoped && !scoped.approximate && scoped.groups.every(group => group.ids.length <= 1)
               ? [...new Set(scoped.groups.flatMap(group => group.ids))] : [];
             if (conflict) {
               proposal = JSON.stringify({ lines: conflict.ids });
@@ -461,9 +474,11 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
               // reader still verifies each quote and reports missing items.
               proposal = JSON.stringify({ lines: unique });
             } else {
+              const promptStart = performance.now();
               const prompt = scoped ? componentPrompt(question, scoped, presentation) :
-                linePrompt(plan.question, plan.lines, format, presentation) +
+                linePrompt(plan.question, plan.lines, format, presentation, Boolean(pdf)) +
                 (groups ? '\nCover these evidence groups where supported: ' + JSON.stringify(groups) : '');
+              observe('Prompt construction', promptStart);
               const generationStarted = performance.now();
               modelUsed = ai.chatModel;
               await progress();
@@ -517,6 +532,14 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
         const citedIds = new Set(citations.map(citation => citation.sourceId));
         if (lookup && state === 'abstained' && answer === abstention) return outside(lookup);
         const cited = sources.filter(source => citedIds.has(source.id));
+        // A single file cannot substantiate an explicit two-document
+        // comparison. Keep verified evidence, but don't claim full coverage.
+        if (input.spaceId && !input.fileId && state==='answered' &&
+            /\b(?:both|two) (?:documents|files|reports|papers|statements)\b/i.test(queryPlan.original) &&
+            new Set(cited.map(s=>s.recordId)).size<2) {
+          state='partial';
+          answer+='\n\nOnly one document supports this answer. I could not verify the comparison.';
+        }
         if (pending) {
           return async () => {
             stage = 'lookup';

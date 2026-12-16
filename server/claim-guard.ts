@@ -12,7 +12,7 @@ const filler = new Set(('a an the which who what how much is does did was are we
   'exact specific give show tell please according document file full personal first last real given name by named person individual').split(' '));
 
 function terms(value: string) {
-  return (value.toLowerCase().replace(/₹/g, ' inr ').replace(/€/g, ' eur ').replace(/£/g, ' gbp ')
+  return (value.normalize('NFKC').toLowerCase().replace(/\bper[ -]+day\b/g,'daily').replace(/\u00ad/g,'').replace(/₹/g, ' inr ').replace(/€/g, ' eur ').replace(/£/g, ' gbp ')
     .replace(/\$/g, ' usd ').replace(/['’]s\b/g, '').match(/[\p{L}\d]+/gu) ?? [])
     .map(term => {
       if (filler.has(term)) return term;
@@ -59,12 +59,14 @@ function statements(text: string) {
 }
 
 export function missingClaimMessage(question: string) {
-  if (personal.test(question)) return 'I could not verify a personal name from the retrieved passages. A role or team alone does not identify an individual.';
+  if (asksForIdentity(question)) return 'I could not verify a personal name from the retrieved passages. A role or team alone does not identify an individual.';
   return 'I could not verify the requested amount or limit from the retrieved passages. Please check the scope, units or source document.';
 }
 
 export function asksForIdentity(question: string) {
-  return personal.test(question) && !/\b(?:team|company|product|file|document|service|project|domain|host) name\b/i.test(question)
+  // A named role request needs identity evidence even without "by name".
+  const asksRole = /^who (?:is|was) (?:the )?(?:manager|director|supervisor|coordinator|administrator) (?:of|for)\b/i.test(question);
+  return (asksRole || personal.test(question)) && !/\b(?:team|company|product|file|document|service|project|domain|host) name\b/i.test(question)
     && !/\bname of (?:the )?(?:team|company|product|file|document|service|project|domain|host)\b/i.test(question);
 }
 
@@ -86,7 +88,7 @@ export function missingClaimEvidence(candidates: readonly Excerpt[], question: s
   const numeric = key === 'budget' || key === 'quota' || key === 'limit' || key === 'amount';
   return !candidates.some(({ text, title = '' }) => {
     const label = terms(title);
-    return statements(text).some(clause => {
+    return statements(text.normalize('NFKC')).some(clause => {
       const words = terms(clause);
       if (!subject.every(term => words.includes(term) || label.includes(term))) return false;
       if (identity) return hasIdentity(clause, new Set([...asked, ...label]));

@@ -22,6 +22,24 @@ export function planDocumentQuestion(original: string, history: string[], style:
     resolved = 'What is '+subject+' '+(follow[1] ?? 'schedule')+'?';
   }
   const priorYear=/^(?:and )?(?:what about |how about )?(?:the )?(?:previous|prior) year[?.!]*$/i;
+  // Substitute a period only for a single explicit annual lookup. Never
+  // infer the field from a generated answer or a multi-period comparison.
+  const period = /^(?:and )?(?:what did (?:it|they) spend on that in |(?:what|how) about (?:that in )?)(?:fiscal (?:year )?|FY\s*)?((?:19|20)\d\d)[?.!]*$/i;
+  const annual = /^(?:what (?:was|were|is)|how much was) (?:the )?([\p{L} -]+?) (?:in|for) ((?:fiscal year |FY\s*|year )?)((?:19|20)\d\d)[?.!]*$/iu;
+  const target = period.exec(original);
+  const change = /^(?:and )?(?:how much did (?:it|that) (?:increase|decrease|change)|what was the change)[?.!]*$/i.test(original);
+  const parent = previous && period.test(previous) ? history.at(-2) : previous;
+  const anchor = annual.exec(parent ?? '');
+  const lastPeriod = period.exec(previous ?? '')?.[1];
+  const ambiguous = Boolean((target || change) && (!anchor || (change && (!lastPeriod || anchor[3]===lastPeriod))));
+  if (!ambiguous && anchor) {
+    if (change) resolved = 'What is the change in '+anchor[1]+' from '+anchor[3]+' to '+lastPeriod+'?';
+    if (target) resolved = parent!.replace(anchor[3],target[1]);
+  }
+  if (/^compare (?:that|it) with the previous (?:company|organization)[?.!]*$/i.test(original))
+    return {original,resolved:original,style,tool:'documents' as const,complexity:'fast' as const,requirements:[],needsClarification:true};
+  if (previous && /^(?:and )?at what [\w -]{2,45}\??$/i.test(original))
+    resolved=original+'\nPrevious topic: '+previous.slice(0,250);
   if(priorYear.test(original)){
     let offset=1;
     while(offset<=history.length && priorYear.test(history.at(-offset)!))offset++;
@@ -49,6 +67,19 @@ export function planDocumentQuestion(original: string, history: string[], style:
       if (left !== right && fields.every(term => tokens.includes(term))) resolved = 'What is ' + pair[left ? 1 : 0] + '?';
     }
   }
+  // Carry the user's subject only across explicit backward references.
+  // A relative year also needs a matching field and a single prior period.
+  if (previous && resolved === original && !/[?;]\s*\S/.test(previous) &&
+      !/\b(?:new topic|changing topics?|unrelated|switch(?:ing)? to)\b/i.test(original)) {
+    const earlier = /^(?:and )?.*\bthat ([\p{L} -]+?) (?:one year earlier|the year before)\??$/iu.exec(original);
+    const fields = earlier?.[1].toLowerCase().split(/\s+/);
+    const periods = previous.match(/\b(?:19|20)\d\d\b/g) ?? [];
+    if (fields && fields.length >= 2 && periods.length === 1 && Number(periods[0]) > 1900 &&
+        fields.every(field => previous.toLowerCase().split(/\W+/).some(t => t === field || t === field+'s' || t === field+'es')))
+      resolved = previous.replace(periods[0],String(Number(periods[0])-1));
+    else if (/^(?:does|do|is|are) their /i.test(original) || /\b(?:after that|from that|than that|(?:was|is|did) that[?.!]*$|in that example|those \w+|is that,|does that \w+|did they want)\b/i.test(original))
+      resolved = original + '\nPrevious topic: ' + previous.slice(0,350);
+  }
   const correction = /^actually,?\s+(who owns .+|what is .+|when does .+)$/i.exec(original);
   if (correction) resolved = correction[1];
   // A schedule or owner does not establish a duration. Ask for the
@@ -67,7 +98,7 @@ export function planDocumentQuestion(original: string, history: string[], style:
     original, resolved, style, tool: 'documents' as const,
     complexity: parts.length > 1 || /\bby how many\b/i.test(original) ? 'reasoning' as const : 'fast' as const,
     requirements: parts,
-    needsClarification: Boolean(vagueDuration) || Boolean(follow && resolved === original) || (other && resolved === original),
+    needsClarification: Boolean(vagueDuration) || ambiguous || Boolean(follow && resolved === original) || (other && resolved === original),
   };
 }
 
