@@ -1,4 +1,4 @@
-import { signInToTeam } from './team-login';
+import { openTeamSidebar, signInToTeam } from './team-login';
 import { expect, test } from '@playwright/test';
 import type { Locator } from '@playwright/test';
 import { requestedAnswerFormat } from '../server/answer-format';
@@ -166,7 +166,7 @@ test('grounded tables, task lists, numbered and bullet lists, and code retain th
   }
 
   await page.reload();
-  await page.getByRole('button', { name: 'Open sidebar' }).click();
+  await openTeamSidebar(page);
   await page.getByRole('button', { name: summary.title, exact: true }).click();
   for (const example of examples) await expectFormat(answerFor(example.question), example);
   const tableExample = examples[0];

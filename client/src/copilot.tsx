@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent, ReactNode } from 'react';
-import { ArrowUp, CircleHelp, ListTree, Cpu, Database, ExternalLink, FileText, Globe, MapPin, Pencil, ShieldCheck, Sparkles, Square, SquarePen } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight, FolderOpen, CircleHelp, ListTree, Cpu, Database, ExternalLink, FileText, Globe, MapPin, Pencil, ShieldCheck, Sparkles, Square, SquarePen } from 'lucide-react';
 import type { Citation, Conversation, Evidence, Health, Incident, SpaceRecord, Turn } from '../../shared/contracts';
 import type { ToolResult } from '../../shared/lookup';
 import { api, streamChat } from './api';
@@ -44,6 +44,24 @@ function ToolAnswer({ tool, answer }: { tool: ToolResult; answer: string }) {
   </div>;
 }
 
+// Completed Markdown trees stay stable while the next question or reply changes.
+const Answer = memo(function Answer({ turn, structured, index, onCitation }: {
+  turn: Turn | Draft;
+  structured: boolean;
+  index?: number;
+  onCitation: (index: number | undefined, item: Evidence, citation?: Citation) => void;
+}) {
+  return <>
+    <div className="message-answer">{turn.tool && !turn.sources.length ? <ToolAnswer tool={turn.tool} answer={turn.answer}/> :
+      'looking' in turn && turn.looking ? <span className="lookup-label" role="status"><Globe/>{turn.looking}</span> :
+      <RichText structured={structured && !!turn.sources.length} text={turn.answer || 'Retrieving evidence…'} sources={turn.sources}
+      citations={turn.citations} select={(item, citation) => {
+        onCitation(index, item, citation);
+      }} />}</div>
+    {turn.tool && turn.sources.length > 0 && <ToolAnswer tool={turn.tool} answer=""/>}
+  </>;
+});
+
 export function Copilot({ health, handoff, active, initialQuestion = '', visitor = false, space, initialChatId, renderWorkspace }:
   { health: Health | null; handoff: { incident: Incident; nonce: number } | null; active: boolean; initialQuestion?: string; visitor?: boolean; space?: SpaceRecord; initialChatId?: string;
     renderWorkspace: (navigation: (close: () => void) => ReactNode, chat: ReactNode, header: ReactNode, tools: ReactNode) => ReactNode }) {
@@ -76,9 +94,24 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
   const abort = useRef<AbortController | null>(null);
   const messages = useRef<HTMLDivElement>(null);
   const stickToLatest = useRef(true);
+  const lastScrollTop = useRef(0);
+  const [showJump, setShowJump] = useState(false);
+
   const lastHandoff = useRef(0);
   const composer = useRef<HTMLTextAreaElement>(null);
   const evidence = useRef<HTMLDivElement>(null);
+
+  function scrollToEnd(region: HTMLDivElement) {
+    region.scrollTop = region.scrollHeight;
+    lastScrollTop.current = region.scrollTop;
+  }
+
+  function followLatest() {
+    stickToLatest.current = true;
+    setShowJump(false);
+    const region = messages.current;
+    if (region) scrollToEnd(region);
+  }
 
   function rememberDraft() {
     if (question) savedDrafts.current.set(id ?? '', question);
@@ -98,6 +131,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
     setError('');
     setNotice('');
     stickToLatest.current = true;
+    setShowJump(false);
   }
 
   useEffect(() => {
@@ -110,20 +144,58 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
     composer.current?.focus();
   }, [active, handoff, draft, loadingHistory]);
 
-  useEffect(() => {
+  const turnCount = turns.length + (draft ? 1 : 0);
+  const welcome = turnCount === 0;
+  // Safari can shrink only the visual viewport when the on-screen keyboard opens.
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const panel = messages.current?.parentElement;
+    if (!active || !viewport || !panel) return;
+    const resize = () => {
+      if (viewport.scale === 1 && viewport.height < window.innerHeight - 80) {
+        panel.style.setProperty('--chat-height', viewport.height + 'px');
+      } else panel.style.removeProperty('--chat-height');
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      panel.style.removeProperty('--chat-height');
+    };
+  }, [active]);
+
+  const composerStart = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const form = composer.current?.form;
+    const start = composerStart.current;
+    composerStart.current = null;
+    if (!welcome && form && start != null && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const offset = start - form.getBoundingClientRect().top;
+      form.animate([{ transform: `translateY(${offset}px)` }, { transform: 'none' }],
+        { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
+  }, [welcome]);
+
+  // Keep following streamed Markdown and late layout changes until the reader scrolls up.
+  useLayoutEffect(() => {
     const region = messages.current;
-    if (!region || !stickToLatest.current) return;
-    const last = region.lastElementChild;
-    // For long replies keep the beginning in view, including the question.
-    if (last && last.clientHeight > region.clientHeight) {
-      region.scrollTop += last.getBoundingClientRect().top - region.getBoundingClientRect().top - 12;
-    } else region.scrollTop = region.scrollHeight;
-  }, [turns, draft, active]);
+    if (!active || welcome || !region) return;
+    const follow = () => {
+      if (stickToLatest.current) scrollToEnd(region);
+    };
+    follow();
+    const observer = new ResizeObserver(follow);
+    observer.observe(region);
+    if (region.lastElementChild) observer.observe(region.lastElementChild);
+    return () => observer.disconnect();
+  }, [active, welcome, turnCount]);
 
   useEffect(() => () => abort.current?.abort(), []);
 
   async function send(text: string) {
     if (!text.trim() || abort.current || loadingHistory) return;
+    if (welcome) composerStart.current = composer.current?.form?.getBoundingClientRect().top ?? null;
+    composer.current?.focus({ preventScroll: true });
     const controller = new AbortController();
     abort.current = controller;
     setError('');
@@ -134,6 +206,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
     savedDrafts.current.delete(id ?? '');
     setShowSources(true);
     stickToLatest.current = true;
+    setShowJump(false);
     let pending: Draft = { question: text, answer: '', sources: [] };
     setDraft(pending);
     let frame: number | undefined;
@@ -147,7 +220,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
           pending = { ...pending, looking: undefined, tool: event.tool, citations: event.citations, sources: event.sources };
           setSource(current => current && event.sources.some(item => item.id === current.id) ? current : null);
         }
-        if (event.type === 'token') pending = { ...pending, answer: pending.answer + event.text };
+        if (event.type === 'token') pending = { ...pending, looking: undefined, answer: pending.answer + event.text };
         if (event.type === 'done') {
           setId(event.conversationId);
           if (!id) setTitle(text.slice(0, 80));
@@ -232,19 +305,24 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
     composer.current?.focus();
   }
 
-  function revealSources() {
+  const revealSources = useCallback(() => {
     setShowSources(true);
     requestAnimationFrame(() => {
       if (evidence.current && evidence.current.getBoundingClientRect().top >= (messages.current?.getBoundingClientRect().bottom ?? 0)) {
         evidence.current.scrollIntoView({ block: 'start' });
       }
     });
-  }
+  }, []);
 
-  function select(item: Evidence | null, citation?: Citation) {
+  const select = useCallback((item: Evidence | null, citation?: Citation) => {
     setSource(item && { ...item, citation });
     if (item) revealSources();
-  }
+  }, [revealSources]);
+
+  const onCitation = useCallback((index: number | undefined, item: Evidence, citation?: Citation) => {
+    setEvidenceTurn(index);
+    select(item, citation);
+  }, [select]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -253,20 +331,37 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
 
   const sources = evidenceTurn === undefined ? draft?.sources ?? turns.at(-1)?.sources ?? [] : turns[evidenceTurn]?.sources ?? [];
   const historyDisabled = Boolean(draft) || loadingHistory;
-  const welcome = !turns.length && !draft;
   const hasEvidence = sources.length > 0 || evidenceTurn !== undefined;
+  const reserveEvidence = draft && showSources && !hasEvidence && !!turns.at(-1)?.sources.length;
   const evidenceVisible = hasEvidence && showSources;
+  const fileScope = space && files.length > 0 && <select className="file-scope" aria-label="Search files" value={fileId}
+    disabled={!!draft || loadingHistory} onChange={e=>setFileId(e.target.value)}>
+    <option value="">All files</option>
+    {files.map(file=><option key={file._id} value={file._id}>{file.title}</option>)}
+  </select>;
   const chat = <div className="copilot-grid">
     <section className="chat-panel" aria-label="Copilot conversation" data-welcome={welcome}>
       <div className="chat-messages" ref={messages} tabIndex={0} aria-label="Conversation messages" role="region"
         onScroll={event => {
           const el = event.currentTarget;
-          stickToLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+          const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+          // A queued scroll event can arrive after Markdown or final actions add height.
+          // Only an actual move upward should interrupt following.
+          const movedUp = el.scrollTop < lastScrollTop.current;
+          lastScrollTop.current = el.scrollTop;
+          if ((atEnd || movedUp) && atEnd !== stickToLatest.current) {
+            stickToLatest.current = atEnd;
+            setShowJump(!atEnd);
+          }
         }}>
         {welcome && <div className="chat-welcome">
-          <div className="chat-landscape" aria-hidden="true"><span /></div>
           <h2>{space ? 'Ask about your files' : 'What are you investigating?'}</h2>
-          <p>{space ? `Answers use only the files in ${space.name}.` : visitor ? "Explore a sample runbook or incident." : "Search your runbooks and resolved incidents."}</p>
+          {space ? <div className="chat-scope">
+            <a href={'#spaces/' + space._id} aria-label={'View files in ' + space.name} title={space.name}>
+              <FolderOpen size={16} /><span>{space.name}</span><ChevronRight size={14} />
+            </a>
+            {fileScope}
+          </div> : <p>{visitor ? "Explore a sample runbook or incident." : "Search your runbooks and resolved incidents."}</p>}
         </div>}
         {[...turns, ...(draft ? [draft] : [])].map((turn, i, all) =>
           <article className="turn" key={i}>
@@ -279,14 +374,7 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
               <div className="message-question">{turn.question}</div>
             </div>
             <div className="assistant-label"><Sparkles size={16} /> InfraMind</div>
-            <div className="message-answer">{turn.tool && !turn.sources.length ? <ToolAnswer tool={turn.tool} answer={turn.answer}/> :
-              'looking' in turn && turn.looking ? <span className="lookup-label" role="status"><Globe/>{turn.looking}</span> :
-              <RichText structured={structured && !!turn.sources.length} text={turn.answer || 'Retrieving evidence…'} sources={turn.sources}
-              citations={turn.citations} select={(item, citation) => {
-                setEvidenceTurn(i < all.length - 1 ? i : undefined);
-                select(item, citation);
-              }} />}</div>
-            {turn.tool && turn.sources.length > 0 && <ToolAnswer tool={turn.tool} answer=""/>}
+            <Answer turn={turn} structured={structured} index={i < all.length - 1 ? i : undefined} onCitation={onCitation} />
             {'state' in turn && turn.state === 'partial' && <p className="muted">Only part of this question has supporting evidence.</p>}
             {turn.execution && <details className="execution-details">
               <summary>Execution details</summary>
@@ -315,13 +403,18 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
         )}
       </div>
       <div className="chat-bottom">
+        {!welcome && showJump && <Button className="jump-latest" variant="outline" size="icon"
+          type="button" aria-label="Scroll to bottom" title="Scroll to bottom"
+          onClick={() => { followLatest(); composer.current?.focus({ preventScroll: true }); }}>
+          <ArrowDown />
+        </Button>}
         <Notice error text={error} />
         <span className="sr-only" role="status">{draft ? 'Working on your question' : notice}</span>
         {notice === 'Generation stopped.' && <p className="muted">{notice}</p>}
         {incident && <div className="incident-context"><CircleHelp size={16} /><span>{incident.title}</span>
           <Button size="sm" variant="ghost" onClick={() => setIncident(null)}>Remove</Button></div>}
         <form className="composer" onSubmit={submit}>
-          <textarea ref={composer} aria-label="Your question" placeholder={space ? "Ask about your files…" : "Ask your workspace…"} value={question} disabled={loadingHistory}
+          <textarea ref={composer} aria-label="Your question" placeholder={!welcome ? "Ask a follow-up…" : space ? "Ask a question, summarize or compare files…" : "Ask your workspace…"} value={question} disabled={loadingHistory}
             maxLength={2000} rows={2} onChange={event => setQuestion(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !draft) {
@@ -329,28 +422,26 @@ export function Copilot({ health, handoff, active, initialQuestion = '', visitor
                 void send(question.trim());
               }
             }} />
-          {draft ? <Button key="stop" type="button" variant="outline" onClick={stop} aria-label="Stop generation"><Square /> Stop</Button>
+          {draft ? <Button key="stop" type="button" size="icon" onClick={stop} aria-label="Stop generation" title="Stop generation"><Square fill="currentColor" /></Button>
             : <Button key="send" size="icon" type="submit" aria-label="Send question" disabled={!question.trim() || loadingHistory}><ArrowUp /></Button>}
           <div className="composer-model">
             <div role="group" aria-label="Answer format" className="answer-modes">
               <button type="button" aria-pressed={!structured} onClick={() => setStructured(false)}>Standard</button>
               <button type="button" aria-pressed={structured} onClick={() => setStructured(true)}><ListTree size={15}/>Structured</button>
             </div>
-            {space && files.length>0 && <select className="file-scope" aria-label="Search files" value={fileId}
-              disabled={!!draft || loadingHistory} onChange={e=>setFileId(e.target.value)}>
-              <option value="">All files</option>
-              {files.map(file=><option key={file._id} value={file._id}>{file.title}</option>)}
-            </select>}
-            <span className="model-name">{health?.model ?? 'Checking model'}</span>
+            {!welcome && fileScope}
+            <span className="model-name" title={health?.model}>{health?.model?.replace(/^qwen([\d.]+):(\d+)b-.+$/i, 'Qwen $1 $2B') ?? 'Checking model'}</span>
           </div>
         </form>
         {welcome && !space ? <div className="suggestions">{(visitor ? [...demoPrompts, ...prompts] : prompts).map(({ text, question: prompt, icon: Icon }) =>
           <button type="button" key={text} onClick={() => void send(prompt)}
             disabled={Boolean(incident) || loadingHistory || Boolean(question.trim())}>
             <Icon size={15} /><span>{text}</span></button>)}</div>
-          : <p className="composer-foot">{space && <a href={'#spaces/' + space._id}>View files</a>} {space ? '· ' : ''}Check the cited evidence before acting.</p>}
+          : <p className="composer-foot">{space && !welcome && <><a href={'#spaces/' + space._id}>View files</a> · </>}
+            {space && welcome ? 'Answers use only your selected files.' : 'Check the cited evidence before acting.'}</p>}
       </div>
     </section>
+    {reserveEvidence && <div className="evidence-column" aria-hidden="true" />}
     {evidenceVisible && <div className="evidence-column" id="chat-evidence" ref={evidence}>
       {evidenceTurn !== undefined && <Button variant="ghost" size="sm" onClick={() => { setEvidenceTurn(undefined); select(null); }}>
         Return to latest evidence

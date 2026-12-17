@@ -6,3 +6,10 @@ export async function signInToTeam(page: Page, email = 'browser-test@example.tes
   await dialog.getByLabel('Password', { exact: true }).fill(password);
   await dialog.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
+
+export async function openTeamSidebar(page: Page) {
+  // Desktop starts pinned. Mobile uses a drawer that closes after navigation.
+  const open = page.getByRole('button', { name: 'Open sidebar' });
+  await open.or(page.getByRole('button', { name: 'Collapse sidebar' })).first().waitFor();
+  if (await open.isVisible()) await open.click();
+}

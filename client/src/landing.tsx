@@ -103,7 +103,7 @@ function Preview({ start, loading, signedIn }: {start: (question: string) => voi
             <blockquote id="runbook-source" hidden={!expanded}><strong>Source · Synthetic runbook</strong>{book.text}</blockquote>
           </div>
           <form onSubmit={e => { e.preventDefault(); submit(); }}>
-            <textarea placeholder="Ask your own question…" maxLength={2000} aria-label="Your question" rows={1}
+            <textarea disabled={loading} placeholder="Ask your own question…" maxLength={2000} aria-label="Your question" rows={1}
               value={text} onChange={e => setText(e.target.value)} onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
               }}/>

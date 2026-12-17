@@ -1,4 +1,4 @@
-import { signInToTeam } from './team-login';
+import { openTeamSidebar, signInToTeam } from './team-login';
 import { expect, test } from '@playwright/test';
 
 test('local user can sign in, recover an upload draft and see an honest empty-corpus response', async ({ page }) => {
@@ -18,13 +18,13 @@ test('local user can sign in, recover an upload draft and see an honest empty-co
   await expect(pasted).toHaveValue('Synthetic workspace text.');
   await expect(submit).toBeEnabled();
 
-  await page.getByRole('button', { name: 'Open sidebar' }).click();
+  await openTeamSidebar(page);
   await page.getByRole('link', { name: 'Copilot', exact: true }).click();
   await page.getByRole('textbox', { name: 'Your question' }).fill('What is the synthetic alert threshold?');
   await page.getByRole('button', { name: 'Send question' }).click();
   await expect(page.locator('.message-answer')).toContainText('The available evidence does not answer this question.');
 
-  await page.getByRole('button', { name: 'Open sidebar' }).click();
+  await openTeamSidebar(page);
   await page.getByText('Workspace tools', { exact: true }).click();
   await page.getByRole('link', { name: 'Knowledge base', exact: true }).click();
   await expect(pasted).toHaveValue('Synthetic workspace text.');
