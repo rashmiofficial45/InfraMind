@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { questionComponents, contextualQuery, indexEvidence, linePrompt, planComponentEvidence, planEvidence, readComponentSelection, readLineSelection, validateSelection } from './grounding.js';
+import { componentPrompt, questionComponents, contextualQuery, indexEvidence, linePrompt, planComponentEvidence, planEvidence, readComponentSelection, readLineSelection, validateSelection } from './grounding.js';
 import type { Evidence } from '../shared/contracts.js';
 
 const sources: Evidence[] = [{ id: 1, recordId: 'runbook', kind: 'document', title: 'HTTP 502',
@@ -32,8 +32,28 @@ test('a nearby value cannot fill a comparison item with no supporting passage', 
   ];
   const plan = planComponentEvidence(evidence, questionComponents(question));
   assert.deepEqual(plan.groups.map(group => group.ids), [[1], []]);
+  const prompt = componentPrompt(question, plan);
+  assert.equal(prompt.split('the Orbit upstream timeout').length, 2);
+  assert.ok(prompt.includes('in order: [[1],[]]'));
+  const contextual = componentPrompt(question + '\nIncident: timeout', plan);
+  assert.ok(contextual.includes('[["the Orbit upstream timeout",[1]],["the Mesa warning replica lag threshold",[]]]'));
   assert.deepEqual(readComponentSelection('{"lines":[1]}', plan, evidence).missing, [2]);
   assert.equal(readComponentSelection('{"lines":[1,9]}', plan, evidence).selection.state, 'invalid');
+});
+
+test('repeated titles share a label while separate passages retain source and line IDs', () => {
+  const title = 'Operations "east" runbook.pdf';
+  const lines = indexEvidence([
+    { ...sources[0], title, text: 'East opens at noon.' },
+    { ...sources[0], id: 2, title: 'West', text: 'West opens early.' },
+    { ...sources[0], id: 3, title, text: 'East closes late.' },
+  ]);
+  const prompt = linePrompt('Compare the opening hours.', lines);
+  const titles = JSON.parse(prompt.split('Source titles: ')[1].split('\n')[0]);
+  assert.deepEqual(titles, { '1,3': title, '2': 'West' });
+  for (const line of lines) {
+    assert.ok(prompt.includes(line.line + ' [source ' + line.source + ', prose]. ' + JSON.stringify(line.text)));
+  }
 });
 
 test('coordinated questions ground an ownership fact in a table and an approval in a separate passage', () => {

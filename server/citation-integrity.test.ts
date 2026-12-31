@@ -13,6 +13,8 @@ const source: Evidence = {
 
 test('trusted citation locations follow exact excerpts and remain valid after list formatting', () => {
   const lines = indexEvidence([source]);
+  // Reverse the selection order so a renderer that pairs ranges by passage order will highlight
+  // the wrong sentence.
   const result = readLineSelection('{"lines":[2,1]}', lines, [source], 'checklist');
   assert.equal(result.state, 'answered');
   assert.match(result.text ?? '', /^- \[ \] Confirm the latest healthy checkpoint/);
@@ -26,6 +28,8 @@ test('trusted citation locations follow exact excerpts and remain valid after li
 });
 
 test('a numeric label is plain text when only the terminal marker was verified', () => {
+  // Entity decoding produces a second visually identical marker after Markdown parsing. Only the
+  // marker present at the verified offset may become interactive.
   const text = 'The label is &#91;1&#93; in the console. [1]';
   const html = renderToStaticMarkup(createElement(RichText, {
     text, sources: [source], select() {},
@@ -51,6 +55,8 @@ test('an invented line ID is a validation failure rather than a user-facing abst
 });
 
 test('identical evidence in multiple sources retains distinct passage identities and Unicode offsets', () => {
+  // The clipboard emoji occupies two UTF-16 code units. Counting code points would shift the
+  // second passage’s start offset by one.
   const quote = 'The maintenance result is ready 🟢.';
   const first = { ...source, passageId: 'passage-one', page: 2, text: `✨ Dashboard. ${quote}` };
   const second = { ...source, id: 2, passageId: 'passage-two', page: 4, text: `📋 Report. ${quote}` };
