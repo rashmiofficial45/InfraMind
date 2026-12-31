@@ -1,6 +1,6 @@
 # Known limitations
 
-Accepted at the development freeze on 31 December 2026.
+Accepted at the development freeze on 31 December 2026, and reviewed again for the final hotfix the same day.
 
 ## Availability and recovery
 
@@ -16,6 +16,7 @@ Accepted at the development freeze on 31 December 2026.
 
 - Jobs are delivered at least once, so work can be repeated. There is no exactly-once guarantee.
 - A document can take about a minute to resume after a worker crash.
+- After **Reindex**, a file can stay on "Working…" with its Ask button disabled, although the work has finished. Reloading the page corrects it. The new index is already in use. This is older than the final hotfix.
 - If the cache evicts a rate-limit counter, that user's limit starts again early.
 
 ## Inference
@@ -37,11 +38,14 @@ Two of 24 `holdout-v2` questions and four of 20 `holdout-v1` questions are known
 | `H07-diff-up`, `H08-diff-down` | Gives a partial answer to a difference question |
 | `H18-ambig-team` | Picks one team instead of asking which file |
 
+Short follow-ups are completed from the previous question only when exactly one thing changes: a month, a file name, or the item being counted. "What about March?" works after a question about April. Longer or vaguer follow-ups still depend on search and the model, and can pick the wrong file. Tag the file or repeat its name to be certain.
+
 All question sets are small, synthetic and written for this project. They do not estimate accuracy on real documents. Scanned pages and complex tables can lose content during extraction. Injection checks cover known patterns, not every attack.
 
 ## Scale and maintenance
 
 - A private space holds at most 12,000 passages, scanned exactly.
 - Writes to one space are serialized inside one app process. A second app copy needs shared coordination first.
-- Several past releases were built from uncommitted source. Their manifests are recorded, but not every old image can be rebuilt exactly.
+- Several past releases were built from uncommitted source. Their manifests are recorded, but not every old image can be rebuilt exactly. The final release was built from a clean commit.
+- Question sets `rc18-dev-v1`, `holdout-v1` and `holdout-v2` are not in Git. They exist only on the owner's Mac, so nobody else can repeat those three scores from the repository.
 - Old build cache and unused volumes on the server belong mostly to other websites and were not cleaned.

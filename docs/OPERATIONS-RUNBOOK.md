@@ -31,25 +31,38 @@ The check runs every 15 minutes. It covers disk, backup age, app, MongoDB, infer
 ```sh
 sudo ./deploy-vps.sh deploy --image <new tag> --expected-image-id <sha256:…> \
   --expected-current <live tag> --source-rev <revision+manifest> \
-  --dirty 1 --dirty-files <n> --allow-dirty
+  --dirty 0
 ```
+
+Commit first, so that the revision reproduces the image. `release-meta.json` says whether the tree was clean. If it was not, the script also needs `--dirty 1 --dirty-files <n> --allow-dirty`.
 
 `deploy-vps.sh --help` lists every option. The script stops without changing anything if the lock is held, the live version is unexpected, the digest or CPU type is wrong, disk space is low, an unknown container is on the inference network, or work is in progress.
 
 ## Roll back
 
-Each deployment prints its own rollback command. To return to RC18:
+Each deployment prints its own rollback command. To return from the live release to the previous one (`final-fa97664a8a99`):
 
 ```sh
 cd /home/ubuntu/infra-mind-app/deploy
 sudo ./deploy-vps.sh rollback \
-  --backup /home/ubuntu/infra-mind-app/deploy/compose.oracle-4b-optimized.yaml.bak-pre-20261231T083708Z \
-  --expected-current inframind-app:3.1.3-final-fa97664a8a99
+  --backup /home/ubuntu/infra-mind-app/deploy//home/ubuntu/infra-mind-app/deploy/compose.oracle-4b-optimized.yaml.bak-pre-20261231T111229Z \
+  --expected-current inframind-app:3.1.3-final-b2b60242e4f1
 ```
 
-This was rehearsed on 31 December 2026 from the previous final build and took 22 seconds. To return to that build instead (`final-8addce010345`), use the file ending `bak-pre-20261231T090913Z`. If a newer release has been deployed since, use the command that deployment printed.
+This exact command has not been run. The same script and procedure were rehearsed on 31 December 2026, returning from the first final build to RC18 in 22 seconds. For older releases, change only the end of the `--backup` file name: `bak-pre-20261231T090913Z` returns to `final-8addce010345`, and `bak-pre-20261231T083708Z` returns to RC18. If a newer release has been deployed since, use the command that deployment printed.
 
-Data is not affected, because this release does not change the database format.
+Data is not affected. This release adds one optional field to saved chat turns (`refused`), which older releases ignore.
+
+### Old rollback files that no longer work
+
+Do not use these. They name images that were deleted in the cleanup of 31 December 2026, so they fail or would need a rebuild:
+
+- `deploy/backups/`: the `answers-20261213-*`, `formats-20261213-*`, `glass-20261213-*`, `spaces-20261212-*`, `tools-20261213-*` and `workspace-20261212-*` folders, `pre-im2-cUjJCx`, and `production-25-OL8x2e` including its `rollback.sh`
+- `deploy/backups/v310-JXYXbd`: works only after its image is loaded from `app.tar.gz` in the same folder
+- `deploy/.pre-landing.XpyrPc` and `deploy/.pre-sidebar.IuDKod`
+- `deploy/optimization/`: `deploy-checked.sh`, `deploy-final-and-test.sh`, `deploy-release.sh` and the `previous-*-profile.yaml` files
+
+The files were left in place as history. The images that can still be used are listed in [disk management](docker-retention-and-disk-management.md#images-kept).
 
 ## Backups
 
