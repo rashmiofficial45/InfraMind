@@ -1,106 +1,102 @@
-import { useLayoutEffect, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Folders, FolderClosed, FolderPlus, MessageSquareText,
-  RotateCw, Sparkles, type LucideIcon } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ChevronDown, Layers, MessagesSquare, type LucideIcon } from 'lucide-react';
 import type { SpaceRecord } from '../../shared/contracts';
-import { homeSpace, sectionIndex, spaceRoute } from './workspace-routes';
+import { api } from './api';
+import { subscribeSync } from './cross-tab-sync';
+import { ChatHistory, type ChatControls } from './chat-history';
+import { chatHash, homeSpace, spaceRoute } from './workspace-routes';
 
 export type WorkspaceTab = { href: string; name: string; icon: LucideIcon };
 type TabProps = {
-  storageKey: string;
+  accountId: string;
   team: boolean;
   spaces?: SpaceRecord[] | null;
   teamTools?: WorkspaceTab[];
   controls: ReactNode;
-  children: ReactNode;
+  history?: ChatControls;
   close: () => void;
   createSpace: () => void;
 };
 
-// Only traverse entries created inside this signed-in document. A reload or account switch resets the range.
-let trail = { owner: '', start: '', index: -1, end: -1 };
-function useTabHistory(owner: string, hash: string) {
-  const [index, setIndex] = useState(0);
-  useLayoutEffect(() => {
-    if (trail.owner !== owner) trail = { owner, start: String(performance.now()), index: -1, end: -1 };
-    const state = history.state?.infraTab;
-    if (state?.start === trail.start) {
-      trail.index = state.index;
-      setIndex(state.index);
-    } else {
-      const next = ++trail.index;
-      trail.end = next;
-      history.replaceState({ ...history.state, infraTab: { start: trail.start, index: next } }, '');
-      setIndex(next);
-    }
-  }, [owner, hash]);
-  return { back: index > 0, forward: index < trail.end };
+// Keep the lightweight directory cached so Files and chat links resolve immediately without
+// reloading the sidebar on navigation.
+function useDirectory(accountId: string, spaces: TabProps['spaces']) {
+  const [rows, setRows] = useState<SpaceRecord[]>();
+  const [rev, setRev] = useState(0);
+  useEffect(() => {
+    let stale = false;
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') { stale = true; return; }
+      setRev(n => n + 1);
+    };
+    const unsubscribe = subscribeSync(accountId, event => {
+      if (event.kind === 'space-files') refresh();
+    });
+    const onVisible = () => {
+      if (document.visibilityState !== 'hidden' && stale) { stale = false; setRev(n => n + 1); }
+    };
+    window.addEventListener('inframind:space-files-changed', refresh);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('inframind:space-files-changed', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [accountId]);
+  useEffect(() => {
+    if (spaces !== undefined) return;
+    const controller = new AbortController();
+    api<SpaceRecord[]>('/spaces', { signal: controller.signal })
+      .then(items => { if (!controller.signal.aborted) setRows(items); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [spaces, rev]);
+  return spaces === undefined ? rows : spaces;
 }
 
-function Glyph({ tab }: { tab: WorkspaceTab }) {
-  if (tab.icon === FolderClosed && tab.name.toLowerCase() !== 'my files') {
-    const letters = tab.name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('');
-    const tint = [...tab.name].reduce((seed, char) => (seed * 31 + char.charCodeAt(0)) % 5, 0);
-    return <span aria-hidden="true" className={'tab-glyph space-monogram tone-' + tint}>{letters}</span>;
-  }
-  if (tab.icon === Sparkles) return <img alt="" src="/inframind.svg" className="tab-glyph"/>;
-  return <tab.icon className="tab-glyph" strokeWidth={1.85} aria-hidden="true"/>;
-}
-
-export function WorkspaceTabs({ storageKey, team, spaces, teamTools = [], controls, children, close, createSpace }: TabProps) {
-  const { back, forward } = useTabHistory(storageKey, location.hash);
-  const section = sectionIndex(location.hash, spaces === undefined);
+export function WorkspaceTabs({ accountId, team, spaces, teamTools = [], controls, history, close }: TabProps) {
+  const rows = useDirectory(accountId, spaces);
   const route = spaceRoute(location.hash);
-  const first = homeSpace(spaces ?? []);
-  const current = route?.home ? first : spaces?.find(space => space._id === route?.id);
-  const tabs: WorkspaceTab[] = [
-    { href: '#files', name: 'My Files', icon: FolderClosed },
-    { href: team ? '#copilot' : '#chat', name: 'Copilot', icon: Sparkles },
-    { href: '#spaces', name: 'All Spaces', icon: Folders },
-    { href: '#ask-files', name: 'Ask My Files', icon: MessageSquareText },
-  ];
+  const current = route?.home && spaces !== undefined ? homeSpace(rows ?? [])?._id : route?.id;
+  const targetSpace = rows?.find(item => item._id === current) ?? homeSpace(rows ?? []) ?? rows?.[0];
   const selectedTool = teamTools.find(tool => tool.href === location.hash);
-  const title = current && current.name.toLowerCase() !== 'my files' ? (route?.chat ? 'Ask ' : '') + current.name
-    : tabs[section]?.name ?? selectedTool?.name ?? 'Workspace';
+  const files = targetSpace ? '#spaces/' + targetSpace._id : '#files';
+  const totalFiles = rows?.reduce((sum, row) => sum + row.files, 0) ?? 0;
+
   return <>
     <div className="workspace-side-head">
+      <a className="workspace-brand" href="/" aria-label="InfraMind home"><Layers size={21} />InfraMind</a>
       <div className="sidebar-controls">{controls}</div>
-      <div className="tab-toolbar">
-        <button aria-label="Go back" title="Go back" disabled={!back} onClick={() => history.back()}><ChevronLeft/></button>
-        <button aria-label="Go forward" title="Go forward" disabled={!forward} onClick={() => history.forward()}><ChevronRight/></button>
-        <button aria-label="Reload page" title="Reload page" onClick={() => location.reload()}><RotateCw/></button>
-      </div>
-    </div>
-    <div className="tab-address glass">
-      <a href="/" title="InfraMind home" aria-label="InfraMind home"><img alt="" src="/inframind.svg" width="21" height="21"/></a>
-      <strong title={title}>{title}</strong>
-    </div>
-    <div className="workspace-sections">
-      <nav aria-label="Workspace sections" className="tab-tiles">
-        {tabs.map((tab, index) => <a key={tab.href} href={tab.href} className="glass" onClick={close}
-          aria-label={tab.name} title={tab.name} aria-current={section === index ? 'page' : undefined}>
-          <Glyph tab={tab}/>
-        </a>)}
-      </nav>
     </div>
     <div className="workspace-side-body">
-      {section === 2 && <nav className="space-directory" aria-label="Your spaces">
-        <button className="tab-new tab-create" onClick={() => { close(); createSpace(); }}><FolderPlus size={18}/>New space</button>
-        {spaces?.map(space => <div key={space._id} className="tab-row">
-          <a href={'#spaces/' + space._id} onClick={close} title={space.name}>
-            <Glyph tab={{ href: '', name: space.name, icon: FolderClosed }}/><span className="tab-name">{space.name}</span>
-            <small>{space.files}</small>
-          </a>
-        </div>)}
-      </nav>}
-      {children}
-      {!!teamTools.length && <details className="workspace-tools" open={!!selectedTool}>
-        <summary>Workspace tools<ChevronDown size={15}/></summary>
-        <nav aria-label="Workspace navigation">{teamTools.map(tool => <div className="tab-row" key={tool.href} data-active={selectedTool === tool}>
-          <a href={tool.href} onClick={close} aria-current={selectedTool === tool ? 'page' : undefined}>
-            <Glyph tab={tool}/><span className="tab-name">{tool.name}</span>
-          </a>
-        </div>)}</nav>
-      </details>}
+      {spaces !== null && <ChatHistory
+        accountId={accountId}
+        controls={history}
+        spaces={rows ?? []}
+        filesHref={files}
+        filesCurrent={Boolean(route && !route.chat && current)}
+        totalFiles={totalFiles}
+        onClose={close}
+        onOpen={chat => {
+          close();
+          if (chat) location.hash = chatHash(team, chat.spaceId, chat._id);
+          else if (history) history.newChat();
+          else location.hash = targetSpace ? chatHash(team, targetSpace._id) : '#ask-files';
+        }}
+      />}
     </div>
+    {team && <div className="workspace-copilot">
+      <a className="side-action" href="#copilot" onClick={close} aria-current={history && spaces === undefined && !route ? 'page' : undefined}
+        title="Search shared knowledge and incidents">
+        <MessagesSquare /><span>Copilot</span>
+      </a>
+    </div>}
+    {!!teamTools.length && <details className="workspace-tools" open={!!selectedTool}>
+      <summary>Workspace tools<ChevronDown size={15} /></summary>
+      <nav aria-label="Workspace navigation">{teamTools.map(tool =>
+        <a key={tool.href} className="side-action" href={tool.href} onClick={close} aria-current={selectedTool === tool ? 'page' : undefined}>
+          <tool.icon />{tool.name}
+        </a>)}</nav>
+    </details>}
   </>;
 }

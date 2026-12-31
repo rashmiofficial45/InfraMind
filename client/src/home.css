@@ -5,13 +5,14 @@
 
 html:has(.team-sign-in[open]) { overflow: hidden; }
 .team-sign-in {
-  --surface: #fff;
-  --raised: #f7f7fb;
-  --text: #18182c;
-  --muted: #626278;
-  --line: #dfdfea;
-  --accent: #5345ce;
-  --accent-hover: #4739b4;
+  --surface: #ffffff;
+  --raised: #f2f2f5;
+  --text: #0a0a0c;
+  --muted: #47474e;
+  --line: #d9d9df;
+  --accent: #0d0d0d;
+  --accent-hover: #262629;
+  --on-accent: #ffffff;
   margin: auto;
   width: min(414px, calc(100% - 28px));
   max-width: none;
@@ -23,20 +24,21 @@ html:has(.team-sign-in[open]) { overflow: hidden; }
   background: var(--surface);
   font: 14px/1.5 'Geist Variable', system-ui, sans-serif;
   letter-spacing: -.012em;
-  box-shadow: 0 28px 100px #05051f59, 0 4px 18px #05051f26;
+  box-shadow: 0 28px 100px #0000004d, 0 4px 18px #00000024;
 }
 [data-theme="dark"] .team-sign-in {
-  --surface: #191921;
-  --raised: #23232e;
-  --text: #f6f6fa;
-  --muted: #b4b4c5;
-  --line: #393944;
-  --accent: #bdb6ff;
-  --accent-hover: #d1ccff;
+  --surface: #1d1d1f;
+  --raised: #26262a;
+  --text: #f5f5f7;
+  --muted: #c0c0c6;
+  --line: #3a3a42;
+  --accent: #f5f5f7;
+  --accent-hover: #dadadf;
+  --on-accent: #141414;
 }
 .team-sign-in::backdrop {
-  background: #08092075;
-  backdrop-filter: blur(7px);
+  background: #00000078;
+  backdrop-filter: blur(8px);
 }
 .team-content { position: relative; padding: 34px clamp(20px, 6vw, 34px); }
 .team-content > img { margin: 0 auto 16px; }
