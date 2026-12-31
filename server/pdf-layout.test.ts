@@ -224,3 +224,26 @@ test('a later paint pass restores missing negations and signed quantities in rea
   assert.match(text,/Users must not delete records\./);
   assert.match(text,/Inventory is -12\.5 units\./);
 });
+
+test('tables drawn cell by cell, with thin bars or without borders are read as tables', async () => {
+  const text = (value: string, x: number, y: number) => `BT /F1 11 Tf 1 0 0 1 ${x} ${y} Tm (${value}) Tj ET`;
+  const page = (rows: string[][], border: (x: number, y: number) => string) =>
+    rows.flatMap((row, i) => row.map((value, j) => border(60 + j * 110, 700 - i * 20) + '\n' + text(value, 66 + j * 110, 706 - i * 20))).join('\n');
+  const read = async (commands: string) => {
+    const pdf = await getDocumentProxy(makePdfPages([{ commands }]), { useWasm: false });
+    try { return await extractPdfRunbook(pdf); } finally { await pdf.loadingTask.destroy(); }
+  };
+  const boxes = (x: number, y: number) => `.7 w ${x} ${y} 110 20 re S`;
+  const bars = (x: number, y: number) => `${x} ${y} 110 .6 re f ${x} ${y} .6 20 re f`;
+  const none = () => '';
+  const figures = [['Region', 'Q1 2026', 'Q2 2026'], ['North', '1,200', '1,500'], ['South', '800', '760'], ['Island', '95', '133']];
+  for (const border of [boxes, bars, none]) {
+    const result = await read(page(figures, border));
+    assert.match(result, /\| Region \| Q1 2026 \| Q2 2026 \|\n\| --- \| --- \| --- \|\n\| North \| 1,200 \| 1,500 \|\n\| South \| 800 \| 760 \|\n\| Island \| 95 \| 133 \|/);
+  }
+  // Aligned words without borders or figures may be columns of prose, so they stay as text.
+  const words = [['Monday', 'Start here', 'Check in'], ['Tuesday', 'Read this', 'Sign off'], ['Friday', 'Clean up', 'Go home']];
+  assert.doesNotMatch(await read(page(words, none)), /\|/);
+  // A border that misses a column is not a table border.
+  assert.doesNotMatch(await read(page(words, (x, y) => x > 200 ? '' : boxes(x, y))), /\|/);
+});
