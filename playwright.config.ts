@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+
+const executablePath = process.env.INFRAMIND_BROWSER_EXECUTABLE;
+// Playwright starts a fresh profile per launch. Ardia shows native onboarding
+// even in headless mode, so interactive reviews must use its running session.
+if (executablePath && /^ardia(?:\.app)?$/i.test(basename(executablePath))) {
+  throw new Error('Use "ardia browse tab new <local-url>" in the existing Ardia session. Unset INFRAMIND_BROWSER_EXECUTABLE for isolated Playwright tests.');
+}
 
 const mongo = process.env.INFRAMIND_TEST_MONGODB_URI;
 if (!mongo) throw new Error('Set INFRAMIND_TEST_MONGODB_URI to a disposable local MongoDB server.');
@@ -7,6 +15,8 @@ const database = new URL(mongo);
 if (!['localhost', '127.0.0.1'].includes(database.hostname)) throw new Error('Browser tests require loopback MongoDB.');
 const ollama = process.env.INFRAMIND_BROWSER_OLLAMA_URL;
 if (ollama && !['localhost', '127.0.0.1'].includes(new URL(ollama).hostname)) throw new Error('Browser tests require loopback Ollama.');
+// Playwright reloads this config in each worker. Reuse the parent’s generated database name so
+// browser setup, the app server and teardown target the same isolated data.
 const workerDatabase = process.env.TEST_WORKER_INDEX !== undefined && process.env.INFRAMIND_BROWSER_TEST_URI;
 const workerPath = workerDatabase ? new URL(workerDatabase).pathname : '';
 database.pathname = /^\/inframind_browser_[a-f0-9]{32}$/.test(workerPath)
@@ -26,7 +36,7 @@ export default defineConfig({
   use: {
     baseURL,
     reducedMotion: 'reduce',
-    launchOptions: { executablePath: process.env.INFRAMIND_BROWSER_EXECUTABLE },
+    launchOptions: { executablePath },
   },
   webServer: {
     command: 'node dist-server/server/index.js',
