@@ -144,7 +144,6 @@ Feature development ended on 31 December 2026 ([freeze record](docs/DEVELOPMENT-
 | [Known limitations](docs/KNOWN-LIMITATIONS.md) | What it does not do, and known wrong answers |
 | [Operations](docs/OPERATIONS-RUNBOOK.md) · [Backups](docs/production-backup-strategy.md) · [Recovery](docs/disaster-recovery-runbook.md) · [Disk](docs/docker-retention-and-disk-management.md) | Running the service |
 | [Reliability validation](docs/final-reliability-validation.md) | Failure drills and results |
-| [Interview guide](docs/INTERVIEW-GUIDE.md) | Explanations, incidents and questions |
 
 ## Repository
 
@@ -155,3 +154,7 @@ Feature development ended on 31 December 2026 ([freeze record](docs/DEVELOPMENT-
 | [shared](shared/) | Request and response contracts |
 | [e2e](e2e/) · [evaluation](evaluation/) | Browser tests and reproducible evaluation inputs |
 | [deploy](deploy/) | Docker Compose configuration and operational scripts |
+
+## How it was built
+
+AI coding assistants wrote a large part of the code. I set the goals and limits, tested on the live site, rejected changes that made answers worse, and approved the releases.
