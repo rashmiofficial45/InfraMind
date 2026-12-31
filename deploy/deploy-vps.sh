@@ -305,6 +305,8 @@ case "$CMD" in
 
     # 5. Backup current override and atomically update only target image lines.
     BACKUP_FILE="${OVERRIDE_FILE}.bak-pre-$(date -u +%Y%m%dT%H%M%SZ)"
+    # Two releases in the same second must not overwrite each other's rollback copy.
+    if [[ -e "$BACKUP_FILE" ]]; then BACKUP_FILE="${BACKUP_FILE}-$$"; fi
     cp -p "$OVERRIDE_FILE" "$BACKUP_FILE"
     chmod 600 "$BACKUP_FILE"
     preview_and_apply_override "$OVERRIDE_FILE" "$IMAGE" "$SERVICES"
@@ -381,6 +383,7 @@ case "$CMD" in
     fi
 
     SAVED_CURRENT="${OVERRIDE_FILE}.bak-pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)"
+    if [[ -e "$SAVED_CURRENT" ]]; then SAVED_CURRENT="${SAVED_CURRENT}-$$"; fi
     cp -p "$OVERRIDE_FILE" "$SAVED_CURRENT"
     chmod 600 "$SAVED_CURRENT"
     cp -p "$BACKUP_FILE" "$OVERRIDE_FILE"

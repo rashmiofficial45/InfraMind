@@ -11,7 +11,7 @@ LIVE='-f /home/ubuntu/infra-mind-app/compose.yaml -f /home/ubuntu/infra-mind-app
 
 | Item | Where |
 | --- | --- |
-| Recovery key | Owner's Mac, `~/Library/Application Support/InfraMind Recovery/recovery-key.pem`, and the password manager copy |
+| Recovery key | Kept privately by the owner, in two places away from the server |
 | Backups | Oracle bucket `inframind-backups`, folders `daily/` and `weekly/`. Copies on the server in `/var/backups/inframind/archives` |
 | OpenSSL 3 or later | On the Mac: `brew install openssl` |
 | Release source | This repository's release archive, or the image still on the server |
@@ -51,7 +51,7 @@ Do this **on the Mac**, never on the server.
 
 ```sh
 deploy/decrypt-backup.sh ~/Downloads/inframind-<id>.tar.cms \
-  "$HOME/Library/Application Support/InfraMind Recovery/recovery-key.pem" ~/inframind-restore
+  "<path-to-recovery-key>" ~/inframind-restore
 ```
 
 Expected: `DECRYPT_OK id=… files=… documents=…`. A damaged archive prints `FAIL:` and leaves no output. Use an older backup.
