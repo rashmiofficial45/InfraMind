@@ -70,8 +70,6 @@ export interface DraftStore {
   delete(key: string): void;
   /** Move a blank draft (e.g. after first message creates a conversation ID) without leaking file tags. */
   promote(fromKey: string, toKey: string, options?: { keepFileId?: boolean; clearText?: boolean }): void;
-  /** Drop a deleted fileId only from empty-text drafts; non-empty drafts keep it locked for review. */
-  clearDeletedFileFromEmptyDrafts(fileId: string, spaceId?: string): string[];
   clear(): void;
 }
 
@@ -132,21 +130,6 @@ export function createDraftStore(accountId: string, storage: StorageLike = sessi
       }
       prune();
       persist();
-    },
-    clearDeletedFileFromEmptyDrafts(fileId, spaceId) {
-      const target = validFileId(fileId);
-      if (!target) return [];
-      const prefix = spaceId ? `space:${spaceId.toLowerCase()}:` : undefined;
-      const cleared: string[] = [];
-      for (const [key, value] of entries) {
-        if (prefix && !key.startsWith(prefix)) continue;
-        if (value.fileId === target && !value.text.trim()) {
-          entries.delete(key);
-          cleared.push(key);
-        }
-      }
-      if (cleared.length) persist();
-      return cleared;
     },
     clear() {
       entries.clear();

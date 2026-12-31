@@ -62,7 +62,7 @@ type ChatEvent =
   | { type: 'sources'; sources: Evidence[] }
   | { type: 'citations'; tool?: ToolResult; citations: Citation[]; sources: Evidence[] }
   | { type: 'token'; text: string }
-  | { type: 'done'; askedAt?: string; execution?: Turn['execution']; tool?: ToolResult; scopedFile?: Turn['scopedFile']; conversationId: string; answer: string; state: Turn['state']; citations?: Citation[]; sources?: Evidence[] }
+  | { type: 'done'; askedAt?: string; execution?: Turn['execution']; tool?: ToolResult; scopedFile?: Turn['scopedFile']; conversationId: string; answer: string; state: Turn['state']; refused?: boolean; citations?: Citation[]; sources?: Evidence[] }
   | { type: 'error'; error: string };
 
 export async function cancelChat(cancelId: string) {

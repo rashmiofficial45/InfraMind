@@ -14,7 +14,17 @@ Everything here matches the code in this repository. Say "I measured" only for n
 - *Result:* on a 24-question set frozen before the work began, strict accuracy rose from 11 to 22 and model calls fell from 21 to 3.
 - *Operations:* locked deployments, encrypted off-server backups, and restore and failure drills on isolated copies.
 
-**5 minutes.** Walk through the two diagrams in [SYSTEM-ARCHITECTURE.md](SYSTEM-ARCHITECTURE.md), then tell one of the incident stories below, then finish with the limits: one server, one inference slot, at-least-once delivery, and a recovery point of up to a day.
+**2-minute recruiter demo.** Speak while you click, and use only synthetic files:
+1. *Open a space with one prepared file (15 s).* "This is a private workspace. My documents stay on my own server."
+2. *Ask a table question (25 s).* "This answer came from exact code, not from the AI model, so it is fast."
+3. *Click the citation (25 s).* "I can check the source. That is the main idea."
+4. *Ask something that is not in the file (25 s).* "Here it refuses. I prefer no answer to an invented one."
+5. *Open Execution details (15 s).* "I can see each step, and whether the model was used."
+6. *Close (15 s).* "It is a live portfolio project on one small server. I built and I operate it."
+
+Ask one model question ten minutes earlier, so that the model is loaded.
+
+**5-minute system design.** Walk through the two diagrams in [SYSTEM-ARCHITECTURE.md](SYSTEM-ARCHITECTURE.md), then tell one of the incident stories below, then finish with the limits: one server, one inference slot, at-least-once delivery, and a recovery point of up to a day.
 
 ## Stories worth telling
 
@@ -82,6 +92,31 @@ Everything here matches the code in this repository. Say "I measured" only for n
 37. **What would you do with 100 times the users?** Move inference to GPU servers behind the same gateway contract, run several app copies, use a replicated MongoDB and a vector index with access filters. The per-space write queue in [spaces.ts](../server/spaces.ts) is local to one process and would need shared coordination first.
 38. **What would you do differently?** Set up locked deployments and off-server backups before adding features.
 
+### Choices and alternatives
+
+39. **Why Redis at all?** For three things: the BullMQ queue, rate limits shared by processes, and a second cache level. It is not the reason for fast answers. The embedding cache saves only about 0.1 seconds per question.
+40. **Why BullMQ and not Kafka or RabbitMQ?** I need background jobs with retries, delays and fixed job ids, for one consumer. Redis already gives me that through BullMQ. Kafka is for large event streams that many consumers replay. RabbitMQ is a good broker, but it would be one more service to run. ([decision](adr/bullmq-ingestion.md))
+41. **Why not Kubernetes?** There is one host. Kubernetes helps with several hosts, automatic scaling and rolling releases. Here Compose already gives health checks, memory limits, networks and restarts, with less to operate.
+42. **Why not a cloud AI service?** It would be faster and better at language. I wanted private documents and no running cost. The gateway contract would let me change the model provider later.
+43. **What is deterministic routing?** Before the model is asked, code checks whether an exact rule can answer: a table cell, a difference, a duration, a count or a labelled fact. The rule must find one clear answer with a citation. If two answers are possible, it does not guess. ([table-facts.ts](../server/table-facts.ts))
+
+### Frontend and debugging
+
+44. **How does streaming avoid slow rendering?** The live text sits in a small store outside React state. Only the active answer subscribes, and updates are joined once per animation frame. ([stream-buffer.ts](../client/src/stream-buffer.ts), [copilot.tsx](../client/src/copilot.tsx))
+45. **How do you stop an old response from replacing a new one?** I abort the old request and compare a sequence number before I update the state. The abort saves work, and the number gives correctness.
+46. **How do two tabs stay in sync?** `BroadcastChannel` sends a small message with ids, and the other tab loads fresh data. It works in one browser, not between devices. ([cross-tab-sync.ts](../client/src/cross-tab-sync.ts))
+47. **Tell me about a bug caused by two correct features.** A tagged file switched off the step that adds neighbour passages. The tag worked and the expansion worked, but not together. One condition in `Retrieval.retrieve` was wrong. A test now compares the tagged and untagged question. ([retrieval.ts](../server/retrieval.ts), [tests](../server/final-hotfix.test.ts))
+48. **How do you handle "What about March?"** The planner replaces the month in the previous question, but only if that question has exactly one month. If the replacement is not certain, it does nothing. ([chat-plan.ts](../server/chat-plan.ts))
+
+### Ownership
+
+49. **How much did AI assistants do?** A large part of the code. I chose the goals and limits, tested on the live site, rejected changes that made answers worse, and approved the releases. I can explain the main files without an assistant.
+50. **Is it production ready?** It is live, monitored, backed up and has a tested rollback. It is not highly available, it has had no external security audit, and I have no evidence from large real traffic. For a business I would first add a second node, external alerts and a tested full rebuild.
+
+## Scaling in one minute
+
+Use Little's Law: requests in the system equal arrival rate multiplied by time. One slot and 20 seconds per model answer give about 180 answers an hour at best. For more users the order is: inference on a GPU behind the same gateway contract, then shared locks so that several app copies can run, then a replicated MongoDB, then a vector index with tenant filters. None of this is built. It is a plan.
+
 ## Trade-offs in one line each
 
 | Choice | Gained | Gave up |
@@ -97,3 +132,5 @@ Everything here matches the code in this repository. Say "I measured" only for n
 - Built a private-document question-answering system on a 2-core CPU server, with a gateway that serializes inference across processes using priority queues, a circuit breaker and cancellation handling.
 - Raised strict accuracy from 11/24 to 22/24 on a frozen synthetic holdout and cut model calls from 21 to 3 by routing table, duration and labelled-fact questions to verified TypeScript paths.
 - Designed at-least-once document ingestion with BullMQ and MongoDB compare-and-set, and verified recovery from 19 injected failure scenarios with no lost uploads or partly published documents in the drills.
+
+For deeper study, see the [codebase study guide](CODEBASE-STUDY-GUIDE.md).

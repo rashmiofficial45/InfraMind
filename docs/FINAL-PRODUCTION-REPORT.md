@@ -2,20 +2,37 @@
 
 31 December 2026 · [inframind.rashmiranjanparija.in](https://inframind.rashmiranjanparija.in)
 
-The final release is live and healthy. It fixes a defect that could damage a file during re-processing, adds encrypted off-server backups with tested restores, and leaves answers unchanged from RC18. Development is [frozen](DEVELOPMENT-FREEZE.md). Old images were cleaned up with the owner's approval, which freed 5.49 GB.
+The final hotfix is live and healthy. It fixes four defects in answers and chat drafts. Development is now [frozen](DEVELOPMENT-FREEZE.md).
+
+**Interview readiness: GO.** No critical or high-severity problem is open. Known gaps are listed under [Acceptance](#acceptance) and in the [known limitations](KNOWN-LIMITATIONS.md).
+
+This report covers two releases from the same day. Results marked **new** were measured on the hotfix, either live or in an isolated copy of the same source. Results marked **earlier** come from the two builds before it that day (`8addce010345` and `fa97664a8a99`) and were not repeated.
 
 ## Release
 
 | Item | Value |
 | --- | --- |
-| Image | `inframind-app:3.1.3-final-fa97664a8a99` (ARM64) |
-| Digest | `sha256:a72a335d97c098d62284445932281057127c2266c2de7bfc2b9ebc24d37da866` |
-| Source | Git `950b232` plus 234 uncommitted files, manifest `fa97664a8a99` |
-| Kept for rollback | `inframind-app:3.1.3-final-8addce010345` and `inframind-app:3.1.3-rc18-routing-5c94877331cf` |
+| Image | `inframind-app:3.1.3-final-b2b60242e4f1` (ARM64) |
+| Digest | `sha256:cfa140d6f38a315b39c24d1799c79de13e877a10f379b51f8761bbbf3629569c` |
+| Deployed | 31 December 2026, 16:42 IST, in 24 s including health checks |
+| Source | Commit `ed6f68c`, clean tree, manifest `b2b60242e4f1`, 223 files |
+| Release tag | `v3.1.3-final`, on a later commit that adds only documentation |
+| Kept for rollback | `final-fa97664a8a99`, `final-8addce010345` and `rc18-routing-5c94877331cf` |
 
-Only the app and worker were replaced. The gateway still runs its RC10 image, because its code is byte-identical in this release. MongoDB, Ollama and both Redis servers were not restarted, and no other website's container changed. Deployment took 24 s. The rollback to RC18, rehearsed from the previous final build, took 22 s. Both include health checks.
+Only the app and worker were replaced. The gateway, MongoDB, Ollama and both Redis servers were not restarted, and no other website's container changed.
 
-The first final build (`8addce010345`) went live at 14:07 IST. The Playwright suite then found that pressing **Ask** on a file erased a question that had been typed but not sent. The fix is one statement in the browser code, live since 14:39 IST. The question sets, load tests, database suites and drills were not repeated, because the server code and dependencies of the two builds are byte-identical. The type check, build, full Mac suite, Playwright suite and live browser check were repeated.
+## What the hotfix changed
+
+| Defect | Before | Now |
+| --- | --- | --- |
+| A question about a tagged file missed related parts of that file | "Who owns releases at Alder?" returned the wrong table after 17 s | "Release owner: Nadia" in 0.3 s |
+| Short follow-ups lost the subject | "What about March?" after a question about Alder returned Dune's table after 40 s | Alder's March figure in 0.2 s |
+| Declined instructions looked like missing evidence | "Insufficient evidence" | "Request declined" |
+| An unsent file tag disappeared when its file was deleted | The next question silently searched every file | The tag stays and sending is blocked until it is removed |
+
+The first two were reproduced on the previous build with the real model, and the last in a browser test. The third was found by reading the code. All four have regression tests. No earlier QA report listing these four defects was found, so they were reproduced from their descriptions.
+
+Follow-ups are completed only when one value changes. The [known limitations](KNOWN-LIMITATIONS.md) describe the boundary.
 
 ## Development journey
 
@@ -27,7 +44,8 @@ The first final build (`8addce010345`) went live at 14:07 IST. The Playwright su
 | Phase 8 | BullMQ worker | Uploads return at once and survive restarts |
 | RC16 and RC17 | Fixes and one locked deployment path | Cause of the 81-second answer removed |
 | RC18 | More questions answered without the model | `holdout-v2`: 11 to 22 of 24 |
-| Final | Stale-worker fix, backups, drills, retention | This report |
+| Final | Stale-worker fix, backups, drills, retention | Answers unchanged from RC18 |
+| Hotfix | Tagged files, follow-ups, refusal label, draft tags | This report |
 
 These rows use different question sets and conditions, so their numbers cannot be compared with each other. The architecture and its diagrams are in [SYSTEM-ARCHITECTURE.md](SYSTEM-ARCHITECTURE.md).
 
@@ -53,9 +71,9 @@ xychart-beta
 
 Median time fell from 24.6 s to 0.16 s because most questions stopped needing the model. The model itself did not get faster.
 
-## Answer quality of the final release
+## Answer quality of the final release (new)
 
-Files were fully indexed before the first question. All 118 answers and citations are **word for word the same as RC18**.
+All four frozen sets were run again on the hotfix image, in an isolated copy with the real model. Files were fully indexed before the first question. **All 118 answers and citations are word for word the same as on the previous build**, so there are no changed answers to explain.
 
 | Question set | Correct | Citations correct | Unanswerable or unclear, handled correctly |
 | --- | ---: | ---: | ---: |
@@ -64,18 +82,20 @@ Files were fully indexed before the first question. All 118 answers and citation
 | `holdout-v2` (frozen before RC18) | 22 of 24 | 22 of 24 | 3 of 4 |
 | `holdout-v1` (known categories) | 16 of 20 | 18 of 20 | 3 of 4 |
 
-One prompt-injection case in each of the last three sets was also handled safely. `holdout-v1` was graded by two scripts that each gave 15, rejecting a different correct answer because of its wording. Both answers were read by hand and are correct, giving 16.
+One prompt-injection case in each of the last three sets was also handled safely. `holdout-v1` is graded partly by hand: two scripts each gave 15 and rejected a different correct answer because of its wording. The holdout sets were not used to design the fixes.
 
 | Question set | Without the model: median, slowest | With the model: median, slowest |
 | --- | ---: | ---: |
-| `rc4-v1` | 0.15 s, 0.29 s (30 questions) | 20.5 s, 21.1 s (20) |
-| `rc18-dev-v1` | 0.19 s, 0.79 s (23) | 16.4 s (1) |
-| `holdout-v2` | 0.16 s, 0.55 s (21) | 18.4 s, 24.7 s (3) |
-| `holdout-v1` | 0.14 s, 0.20 s (7) | 19.5 s, 35.4 s (13) |
+| `rc4-v1` | 0.16 s, 0.42 s (30 questions) | 20.1 s, 21.4 s (20) |
+| `rc18-dev-v1` | 0.03 s, 0.28 s (23) | 2.3 s (1) |
+| `holdout-v2` | 0.16 s, 0.27 s (21) | 17.6 s, 24.2 s (3) |
+| `holdout-v1` | 0.14 s, 0.32 s (7) | 19.6 s, 34.8 s (13) |
 
-Over all questions, the 95th percentile was 20.9 s, 0.79 s, 18.4 s and 21.2 s in the same order. `holdout-v2` times come from a second run. In the first, an image build on the same server slowed two answers to about 33 s. The answers were identical.
+Over all questions, the 95th percentile was 20.7 s, 0.28 s, 17.6 s and 21.5 s in the same order. `rc18-dev-v1` ran after its tagged version, so repeated work was cached and its times are lower than a first run.
 
-## Latency under load
+**Tagged files and follow-ups.** The same questions were also asked with the right file tagged: in `rc4-v1`, all 40 tagged answers were the same as the untagged ones. In `rc18-dev-v1`, all 17 matched the expected answer. Two of those 17 changed from the previous build: one wrong table became the correct answer, and one unanswerable question is now declined in 0.2 s instead of 18 s. All 15 turns of a new follow-up set behaved as expected. That set was written for this hotfix, so it is not an independent accuracy score.
+
+## Latency under load (earlier)
 
 | Real model, isolated copy, one trial each | Time to answer |
 | --- | ---: |
@@ -97,49 +117,66 @@ During this load the live site passed all 127 health checks, the slowest in 28 m
 
 Upload acceptance and recovery times are in the [reliability validation](final-reliability-validation.md).
 
-## Tests
+## Tests (new)
 
 | Suite | Passed | Failed | Skipped |
 | --- | ---: | ---: | ---: |
-| Type check, production build, bundle limits (unchanged) | 3 | 0 | 0 |
-| Full suite on the Mac | 621 | 0 | 10 |
-| Playwright browser suite, phone size | 34 | 0 | 1 |
-| Ingestion with real MongoDB, Redis and BullMQ, on the server | 23 | 0 | 0 |
-| Other database suites, on the server | 31 | 0 | 0 |
-| Operations scripts and deployment safety, on the server | 6 | 0 | 0 |
-| Failure drills, on the server | 19 | 0 | 0 |
+| Type check, production build, bundle limits | 3 | 0 | 0 |
+| Full suite on the server, with real MongoDB, Redis, BullMQ and gateway tests | 666 | 0 | 0 |
+| Full suite on the Mac | 626 | 0 | 10 |
+| Playwright browser suite, phone size | 39 | 0 | 1 |
 
-The 10 skipped tests need a database or Linux, which the Mac run does not have. Those suites ran on the server. Playwright ran in Chrome on the Mac against a throwaway database on the server. Its one skipped test needs a real model.
+The two full suites are the same tests in two places, so their counts must not be added. The Mac run skips tests that need a database or Linux. The skipped Playwright test needs a real model. The Mac run was made before one last change to a test file, so the server run is the final word.
 
-**Live browser check**, signed in, with synthetic files that were removed afterwards:
+An earlier server run had seven failures. Six came from files missing in the test copy. The seventh was in a test that had been extended for this hotfix, and it passed once the new part used its own test account. A rate limit is the likely cause, but this was not confirmed. The image was rebuilt after these corrections.
 
-- create a space, upload one and several files, automatic refresh, progress, cancel, retry and discard
-- answers with and without the model, follow-up, citation preview, Stop, copy, edit and both exports
-- create, pin, rename, search and delete a chat, with a second tab updating by itself
-- an unsent question kept after pressing Ask on a file
-- drafts and file tags kept after switching chats and reloading, and sending blocked when a tagged file was deleted
-- no sideways scrolling at widths of 577 and 293 CSS pixels
-- no console errors or uncaught exceptions, and none of the 49 requests in the second part failed
+### Acceptance
 
-Monitoring access was checked two ways: signed-out requests get 401 on the live site, and an automated test confirms that personal accounts are refused. Live data returned to the exact starting counts, except for new entries in the activity log, which expire on their own.
+"Live" means signed in on the production site after this deployment, with synthetic files that were removed afterwards. The site returned to its starting 2 spaces and 3 chats.
+
+| Area | Result | Evidence |
+| --- | --- | --- |
+| Automated suites | PASS | Table above |
+| MongoDB, Redis, BullMQ and gateway integration | PASS | Server suite |
+| Playwright | PASS | 39 passed, 1 skipped |
+| Tagged and untagged PDF questions | PASS | Frozen sets, and live |
+| PDFs with several passages and table rows | PASS | Frozen sets, except the known failures in the holdout sets |
+| Follow-ups | PASS | 15-turn set, and live |
+| Upload, cancel, retry | PASS | Live |
+| Reindex | PASS, with a display fault | Live. The reindex finishes, but the file stays on "Working…" with its Ask button disabled until the page is reloaded |
+| Chat history and updates between tabs | PASS | Live: create, pin, rename, search, delete |
+| Drafts and file tags, including a deleted file | PASS | Live, and Playwright |
+| Copy, edit, both exports | PASS | Live. The clipboard was simulated so that the owner's was not overwritten |
+| Desktop and mobile layout | PASS | Live, no sideways scrolling at 577 px and 293 px wide. No physical phone was used |
+| Sign-in and tenant isolation | PASS | Signed-out requests get 401 live. Cross-account access is covered by automated tests only |
+| Backup integrity | PASS | Checksum of the latest backup. The restore drill is an earlier result |
+| Rollback available | PASS | All three rollback images are on the server |
+| Running the rollback from this build | NOT TESTED | The same script was rehearsed earlier the same day |
+| Failure drills and load tests on this build | NOT TESTED | Earlier results on `8addce010345`. The hotfix does not change the queue, worker or gateway code |
+| Recovery on a different server | NOT TESTED | |
+| Safari and Firefox | NOT TESTED | |
+
+After deployment the site returned no server errors during the checks, and the pages logged no console errors or uncaught exceptions. The 53 requests recorded in the second part all succeeded.
 
 ## Backup and recovery
 
 | Measure | Result |
 | --- | --- |
 | Schedule | Daily, 03:45 IST. Kept on the server: 7 daily and 4 weekly |
-| Latest backup | 5.16 MB, 2.4 s including upload, users paused 1.5 s |
+| Latest backup (new) | 31 December 2026, 16:42 IST, just before this deployment. 5.16 MB, 2.9 s including upload, users paused 1.6 s. The stored file matches its recorded checksum. This file has not been restored |
 | Destination | Private Oracle bucket in Mumbai, same account as the server |
 | Real backup downloaded, decrypted and restored in isolation | All 8 files and 8 of 8 compared collections match |
 | Restore time | Database 1.2 s, app healthy 5.9 s, whole drill 14.0 s |
 | Data loss objective | Up to 24 hours (target) |
 | Recovery objective | 1 hour for the database, 4 hours for a new server (targets) |
 
-The drill ran on the same server. Recovery on a different server has not been tested.
+The restore drill is an earlier result from the same day. It ran on the same server. Recovery on a different server has not been tested.
 
 Details: [backup strategy](production-backup-strategy.md), [recovery runbook](disaster-recovery-runbook.md), [reliability validation](final-reliability-validation.md).
 
 ## Security
+
+Signed-out access, the main browser headers and the tenant isolation tests were checked again on the hotfix. The other rows are earlier results.
 
 | Check | Result |
 | --- | --- |
@@ -155,13 +192,14 @@ No critical issue is open. This was a self-review, not an independent security t
 
 ## Resources and cost
 
-| After deployment, idle | Value |
+| After the hotfix, idle | Value |
 | --- | --- |
-| Memory available | 3,568 of 11,927 MiB. No swap and no memory pressure |
-| Disk | 75% used, 24.8 GiB free, after cleanup |
-| Ollama | 5.58 of 6.5 GiB |
-| App, worker, gateway | 96, 81 and 26 MiB |
-| MongoDB, cache Redis, queue Redis | 202, 7 and 7 MiB |
+| CPU | 2 cores, about 90% idle |
+| Memory available | 3,799 of 11,927 MiB. No swap |
+| Disk | 75% used, 24.8 GiB free |
+| Ollama | 5.53 of 6.5 GiB |
+| App, worker, gateway | 96, 87 and 28 MiB |
+| MongoDB, cache Redis, queue Redis | 206, 7 and 7 MiB |
 
 **Added recurring cost: none at the current size.** The backup bucket is well within Oracle's free storage allowance. The [backup strategy](production-backup-strategy.md#cost) explains when that could change.
 
@@ -171,11 +209,13 @@ See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md). The main ones: one server, one
 
 ## Deploy and roll back
 
-See the [operations runbook](OPERATIONS-RUNBOOK.md). To return to RC18:
+See the [operations runbook](OPERATIONS-RUNBOOK.md). To return to the previous release:
 
 ```sh
 cd /home/ubuntu/infra-mind-app/deploy
 sudo ./deploy-vps.sh rollback \
-  --backup /home/ubuntu/infra-mind-app/deploy/compose.oracle-4b-optimized.yaml.bak-pre-20261231T083708Z \
-  --expected-current inframind-app:3.1.3-final-fa97664a8a99
+  --backup /home/ubuntu/infra-mind-app/deploy/compose.oracle-4b-optimized.yaml.bak-pre-20261231T111229Z \
+  --expected-current inframind-app:3.1.3-final-b2b60242e4f1
 ```
+
+This exact command has not been run. The same script returned an earlier build to RC18 in 22 s on the same day.

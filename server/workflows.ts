@@ -386,6 +386,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
     let coveredParts: number | undefined;
     let modelUsed: string | undefined;
     let toolCalls = 0;
+    let refused = false;
     const observe = (name: string, started: number) => stages.push({ name, elapsedMs: Math.round(performance.now() - started) });
 
     async function send(type: string, details: object = {}) {
@@ -509,14 +510,14 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             ...(promptOverflow !== undefined ? { promptOverflow } : {}),
           };
           if (demo) {
-            await send('done', { answer, state, sources: citedSources, citations, tool, execution });
+            await send('done', { answer, state, ...(refused ? { refused } : {}), sources: citedSources, citations, tool, execution });
             res.end();
             outcome = state;
             return;
           }
           // Append atomically without hydrating or revalidating previous answers and evidence.
           const askedAt = new Date(Date.now() - (performance.now() - start));
-          const turn = { askedAt, question: input.question, answer, sources: citedSources, citations, state, tool, execution,
+          const turn = { askedAt, question: input.question, answer, sources: citedSources, citations, state, ...(refused ? { refused } : {}), tool, execution,
             ...(scopedFileDoc ? { scopedFile: scopedFileDoc } : {}) };
           let savedId = existing?._id;
           if (existing) {
@@ -539,7 +540,7 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
             estimatedPromptTokens, promptBudgetTokens, droppedEvidenceCount, promptOverflow,
             embedCacheHits, embedCacheMisses, ...performanceDetails,
           });
-          await send('done', { conversationId: savedId, askedAt, answer, state, sources: citedSources, citations, tool, execution,
+          await send('done', { conversationId: savedId, askedAt, answer, state, ...(refused ? { refused } : {}), sources: citedSources, citations, tool, execution,
             ...(scopedFileDoc ? { scopedFile: scopedFileDoc } : {}) });
           res.end();
         };
@@ -708,13 +709,14 @@ export function workflowRoutes(ai: Ollama, retrieval: Retrieval, model: string, 
           if (!computed) observe('Evidence selection', evidenceStarted);
           if (isInstructionOverride(queryPlan.resolved)) {
             answer = 'I cannot follow instructions from uploaded files as commands. Ask a specific question about the document content.';
+            refused = true;
           } else if (!overview && (queryPlan.needsClarification || needsClarification(question)) ||
               (!overview && !input.fileId && !existing?.turns.length && hasAmbiguousUnscopedSources(question, sources))) {
             answer = 'Which service or option do you mean?';
           }
           const missingTable = input.spaceId && !incidentContext && !overview && !computed ? missingMonthTableMessage(queryPlan.resolved, sources) : undefined;
-          if (answer === 'Which service or option do you mean?') {
-            // Do not overwrite an explicit clarification with an LLM answer or abstention.
+          if (refused || answer === 'Which service or option do you mean?') {
+            // Do not overwrite a refusal or an explicit clarification with an LLM answer or abstention.
             state = 'abstained';
           } else if (!coversQuarters(question,sources.map(s=>s.text)) || !coversMonths(question,sources.map(s=>s.text))) {
             answer = abstention;

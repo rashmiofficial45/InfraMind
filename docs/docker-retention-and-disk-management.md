@@ -62,12 +62,12 @@ Disk use fell from 80% to 75%, with 24.8 GiB free after the last deployment. No 
 
 ### Images kept
 
-22 images with 27 tags.
+22 images with 27 tags after the cleanup. The final hotfix added three later: the live image, an unused build of it (`3.1.3-final-2ded1d0e912d`) and the Node.js base image.
 
 | Reason | Tags (`inframind-app:`) |
 | --- | --- |
-| Live | `3.1.3-final-fa97664a8a99`; gateway: `3.1.3-rc10-bullmq-807b56b96d56` |
-| Main rollback | `3.1.3-final-8addce010345`, `3.1.3-rc18-routing-5c94877331cf`, `3.1.3-rc17-consolidated-e3532d1869c3`, `3.1.3-rc17-consolidated-6e4118a0fd96`, `3.1.3-rc16-qa-fixes-c1e8e9856d38` |
+| Live | `3.1.3-final-b2b60242e4f1` (added by the final hotfix); gateway: `3.1.3-rc10-bullmq-807b56b96d56` |
+| Main rollback | `3.1.3-final-fa97664a8a99`, `3.1.3-final-8addce010345`, `3.1.3-rc18-routing-5c94877331cf`, `3.1.3-rc17-consolidated-e3532d1869c3`, `3.1.3-rc17-consolidated-6e4118a0fd96`, `3.1.3-rc16-qa-fixes-c1e8e9856d38` |
 | Named in rollback documents | `3.1.3-rc15-fixes-fc1ed4138ba9`, `3.1.3-rc15-fixes-db3da6fbf236`, `3.1.3-rc14-question-buttons-a1cd83093eb5`, `3.1.3-rc9-redis-5d46119c064d`, `3.1.3-rc8-gw-6e4a5dcb9b86`, `3.1.3-rc7-2bf3f39df980`, `rollback-6000ca371ca7` (also `3.1.3-files-pro-20261230`), `inference-optimized-r3` |
 | Named in a deployment rollback file | `3.1.3-rc13-round2-748135f6d38f`, `3.1.3-rc12-redesign-c2c9575aabfa`, `3.1.3-rc11-toasts-419a8270bed9`, `3.1.3-advanced-20261229` (also `rollback-dnsfix-20261229`), `3.1.3-audit-20261229` (also `rollback-adv-20261229`), `3.1.3-speed-14970c0b` (also `rollback-20261229`) |
 | Oldest image | `latest` (also `pre-inference-optimization`) |

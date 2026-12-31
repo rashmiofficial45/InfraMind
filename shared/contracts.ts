@@ -150,6 +150,8 @@ export interface Turn {
   sources: Evidence[];
   citations?: Citation[];
   state: 'answered' | 'partial' | 'abstained' | 'general';
+  /** The question asked InfraMind to obey instructions. It was declined, not left without evidence. */
+  refused?: boolean;
 }
 
 export interface Conversation {

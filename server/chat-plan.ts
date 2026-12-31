@@ -5,6 +5,36 @@ import { contextualQuery, questionComponents } from './grounding.js';
 import { ellipticalFollow } from './claim-evidence.js';
 import type { AnswerStyle } from '../shared/answer-style.js';
 
+const month = 'January|February|March|April|May|June|July|August|September|October|November|December';
+const notName = new RegExp('^(?:' + month + '|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Why|How|What|When|Where|Who|Which|Yes|Not|Then|Now|Next|Else|More|That|This|These|Those|They)$', 'i');
+const lead = '(?:(?:[Aa]nd|[Ss]o|[Tt]hen|[Nn]ow) (?:(?:what|how) about )?|(?:[Ww]hat|[Hh]ow) about )';
+const monthFollow = new RegExp('^' + lead + '(?:in |for |during )?(' + month + ')(?: ((?:19|20)\\d\\d))?[?.!]*$', 'i');
+const nameFollow = new RegExp('^' + lead + '(?:at |for |in |of )?(\\p{Lu}\\p{Ll}{2,})[?.!]*$', 'u');
+const itFollow = /^(?:and )?how many [\p{L} -]{2,40}? did (it) [a-z]+\b[^?!;\n]*[?.!]*$/iu;
+
+// "What about March?" and "And Beryl?" change one value in the question before. Substitute it only when
+// that question holds exactly one such value, so the exact routes can read the complete question.
+function replaceOneSlot(question: string, previous: string) {
+  const q = question.trim();
+  if (/[\n;]|[?!.]\s+\S/.test(previous.trim()) || /\b(?:compare|contrast|versus|vs|between|both)\b/i.test(previous)) return;
+  const asked = monthFollow.exec(q);
+  if (asked) {
+    const months = [...previous.matchAll(new RegExp('\\b(?:' + month + ')\\b', 'g'))];
+    const years = previous.match(/\b(?:19|20)\d\d\b/g) ?? [];
+    if (months.length !== 1 || years.length > 1 || (asked[2] && !years.length)) return;
+    const next = asked[1][0].toUpperCase() + asked[1].slice(1).toLowerCase();
+    const resolved = previous.replace(months[0][0], next);
+    return asked[2] && years[0] ? resolved.replace(years[0], asked[2]) : resolved;
+  }
+  // The first word is capitalized by position, so it never counts as a name.
+  const names = [...previous.matchAll(/(?<=\s)\p{Lu}\p{Ll}{2,}\b/gu)].map(match => match[0]).filter(name => !notName.test(name));
+  if (names.length !== 1) return;
+  const name = nameFollow.exec(q)?.[1];
+  if (name && !notName.test(name)) return previous.replace(new RegExp('(?<=\\s)' + names[0] + '\\b', 'u'), name);
+  const others = q.match(/(?<=\s)\p{Lu}\p{Ll}{2,}\b/gu)?.filter(word => !notName.test(word)) ?? [];
+  if (itFollow.test(q) && !others.length && q.match(/\bit\b/gi)?.length === 1) return q.replace(/\bit\b/i, names[0]);
+}
+
 export function planDocumentQuestion(original: string, history: string[], style: AnswerStyle) {
   const previous = history.at(-1);
   // Reuse a single explicitly named subject only inside private retrieval.
@@ -12,7 +42,9 @@ export function planDocumentQuestion(original: string, history: string[], style:
   const follow = /^(?:and )?(?:when does it deploy|what is its (timeout|quota|schedule|retry limit))[?.!]*$/i.exec(original);
 
   const other = /^what about the other one[?.!]*$/i.test(original);
-  let resolved = contextualQuery(original, previous);
+  // Earlier follow-ups are stored as typed, so replay them to find the full question they stood for.
+  const full = history.reduce<string | undefined>((base, asked) => (base && replaceOneSlot(asked, base)) ?? asked, undefined);
+  let resolved = (full && replaceOneSlot(original, full)) ?? contextualQuery(original, previous);
   // A short personal pronoun can refer to the answer to a prior identity
   // question. Retrieve afresh using only the user's words, never the reply.
   const personFollow = /^(?:and )?(?:what|why|where|when|how|which)\b[^?!;\n]{0,40}\b(?:did|does|do|was|were|is|are|has|have|would) (?:he|she|they)\b/i.test(original);
