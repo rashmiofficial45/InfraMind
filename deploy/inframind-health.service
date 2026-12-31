@@ -1,0 +1,12 @@
+[Unit]
+Description=InfraMind health check
+After=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/inframind-backup/backup.env
+ExecStart=/home/ubuntu/infra-mind-app/deploy/check-health.sh
+# A warning goes to the journal. Only a critical result marks the unit as failed.
+SuccessExitStatus=1
+TimeoutStartSec=120
+Nice=10
