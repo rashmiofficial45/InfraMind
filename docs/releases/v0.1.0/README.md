@@ -1,5 +1,7 @@
 # InfraMind v0.1.0 Oracle baseline
 
+> **Historical release record.** These settings and results describe v0.1.0. See the [project overview](../../../README.md) for current functionality and the [evaluation guide](../../../evaluation/independent/README.md) for the separate test corpus.
+
 Verified on 9 December 2026. This is the approved baseline for the private Oracle deployment. The `v0.1.0` Git tag uses the version already recorded in the project manifest. The runtime source and portable Compose profile match the archived build inputs for the deployed image.
 
 ## Architecture and production configuration
