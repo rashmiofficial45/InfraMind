@@ -119,7 +119,7 @@ Set `MONGODB_URI`, `OLLAMA_URL`, `INFRAMIND_ADMIN_EMAIL` and a unique `INFRAMIND
 
 ## Verify
 
-For database integration tests, export `INFRAMIND_TEST_MONGODB_URI` in the shell with the server URI of a **disposable** MongoDB instance. Tests that need the database can skip when this variable is absent.
+For database integration tests, export `INFRAMIND_TEST_MONGODB_URI` in the shell with the server URI of a **disposable** MongoDB instance. The queue and worker tests also need `INFRAMIND_TEST_REDIS_QUEUE_URL`, pointing to a disposable Redis database. Tests that need these services can skip when the variables are absent.
 
 ```sh
 npm audit --audit-level high

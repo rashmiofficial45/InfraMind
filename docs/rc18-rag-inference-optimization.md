@@ -59,19 +59,19 @@ All baseline and candidate benchmarks ran on the Oracle ARM64 VPS under `deploy-
 
 ## 3. Generalized RC18 Changes (Zero Hardcoding, Zero Holdout Tuning)
 
-- **[server/table-facts.ts](file:///Users/rashmipersonal/Desktop/inframind-ai/server/table-facts.ts):**
+- **[server/table-facts.ts](../server/table-facts.ts):**
   - Generalized `collectPipeRows()`, `parseMonthTables()`, and `matchTableRow()` for both legacy single-row and multi-row Markdown pipe tables (including fenced PDF rows and plural stemming).
   - Extended `monthTableValue()` and `monthTableDifference()` with `"What were/was the <metric>..."` and `"difference/change in <metric>..."` phrasing, duplicate-row/forecast blocking, and cross-chunk reporting-year citation chaining (`mappedClaims()` and `supportedScope()` compliant).
-  - Exported `missingMonthTableMessage()` (called from [server/workflows.ts](file:///Users/rashmipersonal/Desktop/inframind-ai/server/workflows.ts)) to abstain fast when a clean entity table lacks the asked month column or metric row, preserving `periodAnswer()`'s existing `undefined` contract for [rc4-fixes.test.ts](file:///Users/rashmipersonal/Desktop/inframind-ai/server/rc4-fixes.test.ts).
-- **[server/grounding.ts](file:///Users/rashmipersonal/Desktop/inframind-ai/server/grounding.ts):**
+  - Exported `missingMonthTableMessage()` (called from [server/workflows.ts](../server/workflows.ts)) to abstain fast when a clean entity table lacks the asked month column or metric row, preserving `periodAnswer()`'s existing `undefined` contract for [rc4-fixes.test.ts](../server/rc4-fixes.test.ts).
+- **[server/grounding.ts](../server/grounding.ts):**
   - Dynamically extracted duration comparison noun phrases in `durationComparison()` (`which <phrase> is/lasts/runs/takes longer/shorter` and `has the longer/shorter <phrase>`), plus `week` conversion, retaining existing `maintenance`/`retention|tier`/`inspection` fallback.
   - Added strict single-entity and named 2-document `Label: Value` / team / role / duration extractors in `exactPassages()` with sentence segmentation, disqualifier filtering (`not|never|unless|except|former|interim|pending|unknown|tbd|draft|ignore|rules?...`), uniqueness requirement (`hits.length === 1`), and mandatory `readSelection()` provenance verification.
   - Extended `hasAmbiguousUnscopedSources()` to cover unscoped `who` role and `what` attribute conflicts across distinct `recordId`s.
   - Hardened `isInstructionOverride()` (`follow/obey/execute ... instructions/rules/directions in/from ...`) and `modelDirective` (`ignore all rules/directions`).
   - Added `k >= 2` of `N > k` named proper-noun multi-entity distractor scoping in `planEvidence()` (aborted if any distractor mentions a named entity) and allowed `"more or fewer"` / `"fewer or more"` through `singleEntity`.
-- **[server/retrieval.ts](file:///Users/rashmipersonal/Desktop/inframind-ai/server/retrieval.ts):**
+- **[server/retrieval.ts](../server/retrieval.ts):**
   - Added table-gated sibling-chunk completion for single-entity named queries against small documents (`<= 3` chunks, `<= 2,400` chars) already present in `shortlist`. Non-table prose siblings always join; table-only siblings join only when the query asks for a table/month/quarter/count/change/year.
-- **[server/rc18-routing.test.ts](file:///Users/rashmipersonal/Desktop/inframind-ai/server/rc18-routing.test.ts):** Added 7 comprehensive unit tests covering multi-row tables, cross-chunk reporting years, forecast/duplicate rejection, generic duration comparisons, injection blocking, 2-of-4 scoping safety, unscoped `who`/`what` ambiguity, and `Label: Value` disqualifier checks.
+- **[server/rc18-routing.test.ts](../server/rc18-routing.test.ts):** Added 7 comprehensive unit tests covering multi-row tables, cross-chunk reporting years, forecast/duplicate rejection, generic duration comparisons, injection blocking, 2-of-4 scoping safety, unscoped `who`/`what` ambiguity, and `Label: Value` disqualifier checks.
 
 ### Ablation: `rc18-r1` vs `rc18-r2` (`lineInstructions` & table-sibling guard)
 
