@@ -45,7 +45,7 @@ MongoDB and Redis are **not** snapshotted as a pair, because two independent sna
 
 - Each archive has its own AES-256-GCM key, wrapped with a 4096-bit RSA public key (OpenSSL CMS). A changed byte makes decryption fail.
 - The server has only the public certificate. **The private recovery key is not on the server**, in this repository or in the bucket.
-- The recovery key is on the owner's Mac in `~/Library/Application Support/InfraMind Recovery/`. A second copy belongs in a password manager. **If every copy is lost, no backup can be read.**
+- The recovery key is kept privately by the owner, in two places away from the server. **If every copy is lost, no backup can be read.**
 
 ## Destination
 
