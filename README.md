@@ -4,7 +4,23 @@
 
 **[Try the guest demo](https://inframind.rashmiranjanparija.in/#explore)** · [Open the workspace](https://inframind.rashmiranjanparija.in/) · [System architecture](docs/SYSTEM-ARCHITECTURE.md) · [API](docs/ARCHITECTURE.md) · [Final report](docs/FINAL-PRODUCTION-REPORT.md)
 
-InfraMind compares private PDFs and calculates changes from matching rows in a table. In a signed-in workspace, group documents by project, ask about one file or an entire collection, then open a citation to inspect the excerpt and page.
+**Ask your PDFs a question and check every answer against its source.**
+
+InfraMind compares private PDFs and calculates changes from matching rows in a table. In a signed-in workspace, group documents by project, ask about one file or an entire collection, then open a citation to inspect the excerpt and page. It runs on self-hosted Qwen models, so questions and files are not sent to an outside AI service.
+
+![Guest demo comparing two runbooks, with the cited sentence highlighted in the source panel](docs/images/guest-demo.webp)
+
+## Results at a glance
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Passes on 24 questions frozen before the change | 11 of 24 | **22 of 24** |
+| Median answer time on those questions | 24.6 s | **0.16 s** |
+| Model calls for those questions | 21 | **3** |
+
+The app got faster because exact lookups and calculations moved from the model into tested TypeScript. The model itself did not get faster: an uncached question that needs it still takes roughly 15 to 35 seconds on this CPU-only server. The questions are synthetic and written for this project, and this set is not in the repository, so the result does not estimate accuracy on real documents. [Full results](docs/FINAL-PRODUCTION-REPORT.md) · [Known limitations](docs/KNOWN-LIMITATIONS.md)
+
+**Stack** · React, TypeScript, Vite, Express, MongoDB, Redis, BullMQ, PDF.js, Ollama (Qwen 3.5 4B and Qwen3 Embedding 0.6B), Docker, Playwright
 
 ## Case study · Making PDF answers checkable
 
@@ -12,7 +28,7 @@ A PDF can contain literal text like `[1]`. Turning every matching string into a 
 
 For percentage changes, I moved the arithmetic into [TypeScript](server/derived.ts). The calculation requires a single matching row, compatible currencies and a nonzero baseline. This covers fewer layouts than free-form generation, but makes the formula testable. [Case B-22](server/reliability312.test.ts) checks a 25% increase and rejects three ambiguous or invalid inputs.
 
-**Staging result.** Between 3.1.1 and 3.1.2, passes rose from **23 to 37 of 50** on five synthetic PDFs. Calculations improved from 1 to 9 of 11. The releases included several changes, so this comparison cannot isolate the impact of one fix. [Review the measurements and limits](#evidence-and-limits).
+**Earlier staging result.** Between 3.1.1 and 3.1.2, passes rose from **23 to 37 of 50** on five synthetic PDFs. Calculations improved from 1 to 9 of 11. The releases included several changes, so this comparison cannot isolate the impact of one fix. [Review the measurements and limits](#evidence-and-limits).
 
 **Verification and deployment.** The [API checks workspace ownership](server/spaces.ts) before retrieval. The [CI workflow](.github/workflows/ci.yml) runs [citation checks](server/citation-integrity.test.ts), [cross-account isolation](server/spaces.test.ts) and [browser tests](e2e/homepage.spec.ts) against a disposable MongoDB instance. The isolation test used synthetic identities and deterministic embeddings. Model quality needs a separate evaluation. The [release procedure](docs/DEPLOYMENT.md) puts Express behind HTTPS and keeps MongoDB and Ollama private during upgrades and rollback.
 
