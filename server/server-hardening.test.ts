@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import { createApp } from './app.js';
 import { readConfig } from './config.js';
+import { Operation } from './models.js';
 
 test('public sign-in returns the configured development key and scopes Clerk resources to enabled instances', async () => {
   const development = 'pk_test_' + Buffer.from('auth.example.test$').toString('base64url');
@@ -53,6 +54,60 @@ test('request IDs are generated locally and cross-site writes are rejected befor
     assert.equal(ready.status, 503);
     assert.deepEqual(await ready.json(), { ready: false, database: false, models: false });
     assert.notEqual(ready.headers.get('X-Request-Id'), body.requestId);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('readiness reports draining immediately during graceful shutdown without calling Ollama', async t => {
+  const nativeFetch = globalThis.fetch;
+  let fetched = false;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+    if (String(url).includes('11434')) {
+      fetched = true;
+      throw new Error('unexpected Ollama fetch');
+    }
+    return nativeFetch(url, init);
+  });
+  let draining = true;
+  const server = createApp(readConfig({}), { isShuttingDown: () => draining }).listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const res = await fetch(`http://127.0.0.1:${address.port}/api/readyz`);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { ready: false, database: false, models: false, draining: true });
+    assert.equal(fetched, false);
+    draining = false;
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('overload and unavailable AI responses emit Retry-After header', async t => {
+  const nativeFetch = globalThis.fetch;
+  t.mock.method(Operation, 'create', async () => ({}));
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+    if (String(url).startsWith('http://127.0.0.1:11434/')) {
+      throw new TypeError('fetch failed');
+    }
+    return nativeFetch(url, init);
+  });
+  const server = createApp(readConfig({})).listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const res = await fetch(`http://127.0.0.1:${address.port}/api/demo/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index: 0 }),
+    });
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('retry-after'), '5');
+    const body = await res.json();
+    assert.equal(body.code, 'OLLAMA_UNAVAILABLE');
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
