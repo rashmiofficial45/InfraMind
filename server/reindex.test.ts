@@ -26,6 +26,8 @@ function twoPagePdf() {
     }),
   ];
   let result = '%PDF-1.4\n';
+  // PDF cross-reference entries store byte positions. String lengths diverge from those offsets as
+  // soon as a fixture contains multibyte text.
   const offsets = objects.map((value, index) => {
     const offset = Buffer.byteLength(result);
     result += `${index + 1} 0 obj\n${value}\nendobj\n`;
@@ -47,6 +49,8 @@ test('source retention, duplicate scope and reindex replacement preserve the act
   const server = createApp(config).listen(0, '127.0.0.1');
   const originalFetch = globalThis.fetch;
   const previousOcrMode = process.env.PDF_OCR_ENABLED;
+  // Swap the embedding response between phases while the application and its active index stay
+  // alive. This lets a failed rebuild exercise the same read path as a successful one.
   let embed: (input: string[], signal?: AbortSignal | null) => Promise<Response> = async input =>
     Response.json({ embeddings: input.map(() => [1, 0]) });
   try {
