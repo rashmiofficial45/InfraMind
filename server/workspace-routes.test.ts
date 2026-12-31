@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { homeSpace, sectionIndex, spaceRoute } from '../client/src/workspace-routes.js';
+import { chatHash, homeSpace, workspaceThread, spaceRoute } from '../client/src/workspace-routes.js';
 
-test('opening a dashboard starts in uploads while explicit routes and landing questions win', () => {
+test('opening a dashboard starts in private chat while explicit routes and landing questions win', () => {
   assert.equal(spaceRoute('')?.home, true);
+  assert.equal(spaceRoute('')?.chat, true);
+  assert.equal(spaceRoute('#files')?.chat, false);
   assert.equal(spaceRoute('', true), null);
   assert.equal(spaceRoute('#files', true)?.home, true);
   assert.equal(spaceRoute('#spaces')?.home, false);
@@ -22,15 +24,15 @@ test('opening the upload screen reuses My files or the oldest space after a rena
   assert.equal(homeSpace([make('Other'), make('First')])?.name, 'First');
 });
 
-test('the same four destinations stay selected across aliases, drafts and named spaces', () => {
-  const id = 'ab'.repeat(12);
-  assert.deepEqual(['#files', '#chat', '#spaces', '#ask-files'].map(hash => sectionIndex(hash)), [0, 1, 2, 3]);
-  assert.equal(sectionIndex(''), 0);
-  assert.equal(sectionIndex('', true), 1);
-  assert.equal(sectionIndex('#copilot'), 1);
-  assert.equal(sectionIndex('#spaces/' + id), 0);
-  assert.equal(sectionIndex('#spaces/' + id + '/chat'), 3);
-  assert.equal(sectionIndex('#knowledge'), -1);
+test('history links preserve the workspace and reject malformed thread IDs', () => {
+  const thread = 'cd'.repeat(12);
+  assert.equal(chatHash(true), '#copilot');
+  assert.equal(chatHash(false), '#chat');
+  for (const team of [true, false]) {
+    assert.equal(workspaceThread(chatHash(team, undefined, thread)), thread);
+    assert.equal(spaceRoute(chatHash(team, 'ab'.repeat(12), thread))?.thread, thread);
+  }
+  assert.equal(workspaceThread('#chat/invalid'), undefined);
   assert.equal(spaceRoute('#ask-files')?.home, true);
 });
 
