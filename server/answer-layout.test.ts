@@ -82,7 +82,7 @@ for (const [description, style, phrase, expected] of [
   ['table', 'table', 'as a Markdown table', /<table>[\s\S]*<td>Open the resolver console\./],
   ['outline', 'outline', 'as an outline', /<h2>1\. Open the resolver console\./],
   ['briefing', 'brief', 'as an executive summary', /<blockquote>[\s\S]*<\/blockquote>\s*<ul>/],
-  ['quotes', 'quotes', 'using exact quotes', /<blockquote>\s*<p>Open the resolver console\.<\/p>/],
+  ['quotes', 'quotes', 'using exact quotes', /<blockquote>\s*<p>Open the resolver console\.\u00a0<button/],
   ['paragraphs', 'paragraphs', 'in paragraphs', /^<div[^>]*><p>Open the resolver console\./],
   ['numbered', 'numbered', 'in a numbered list', /<ol>[\s\S]*<li>Confirm the cache status/],
   ['sources', 'sources', 'grouped by file', /<h1>By source<\/h1>\s*<h2>Resolver policy<\/h2>/],
