@@ -1,21 +1,201 @@
+# Authoritative Oracle Cloud ARM64 (2 vCPU, ~11 GiB RAM) override for compose.yaml.
+# Reconciled with live production baseline (formerly untracked deploy/compose.oracle-4b-optimized.yaml).
+# Set INFRAMIND_APP_IMAGE and INFRAMIND_TRUSTED_PROXY in deploy/.env on the host.
 services:
   app:
+    image: "${INFRAMIND_APP_IMAGE:-inframind-app:local}"
     mem_limit: 640m
+    mem_reservation: 160m
     environment:
-      CHAT_MODEL: qwen3.5:4b-q4_K_M
-      CHAT_CONTEXT: "4096"
-      CHAT_MAX_TOKENS: "256"
-      KEEP_ALIVE: 2m
-      AI_QUEUE_LIMIT: "1"
-      AI_QUEUE_TIMEOUT_MS: "120000"
+      CHAT_MODEL: "${CHAT_MODEL:-qwen3.5:4b-q4_K_M}"
+      EMBED_MODEL: "${EMBED_MODEL:-qwen3-embedding:0.6b}"
+      CHAT_CONTEXT: "${CHAT_CONTEXT:-4096}"
+      CHAT_MAX_TOKENS: "${CHAT_MAX_TOKENS:-256}"
+      # Preserves live production residency (both models pinned; app overrides OLLAMA_KEEP_ALIVE per request).
+      KEEP_ALIVE: "${KEEP_ALIVE:--1m}"
+      AI_QUEUE_LIMIT: "${AI_QUEUE_LIMIT:-1}"
+      AI_QUEUE_TIMEOUT_MS: "${AI_QUEUE_TIMEOUT_MS:-120000}"
+      AI_TIMEOUT_MS: "${AI_TIMEOUT_MS:-180000}"
+      AI_EMBED_TIMEOUT_MS: "${AI_EMBED_TIMEOUT_MS:-60000}"
+      AI_SERIALIZE_OLLAMA: "${AI_SERIALIZE_OLLAMA:-0}"
+      # Empirically calibrated against live Qwen 3.5 4B prompt_eval_count (est/actual 1.81-1.87x; keeps ~8-12% headroom).
+      PROMPT_TOKEN_CALIBRATION: "${PROMPT_TOKEN_CALIBRATION:-0.60}"
+      REDIS_ENABLED: "${REDIS_ENABLED:-1}"
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      REDIS_USERNAME: "${REDIS_USERNAME:-inframind_app}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"
+      REDIS_COMMAND_TIMEOUT_MS: "${REDIS_COMMAND_TIMEOUT_MS:-100}"
+      EMBED_L2_TTL_MS: "${EMBED_L2_TTL_MS:-86400000}"
+      EMBED_L2_LEASE_ENABLED: "${EMBED_L2_LEASE_ENABLED:-1}"
+      EMBED_L2_LEASE_MS: "${EMBED_L2_LEASE_MS:-15000}"
+      EMBED_L2_LEASE_WAIT_MS: "${EMBED_L2_LEASE_WAIT_MS:-1500}"
+      QUEUE_ENABLED: "${QUEUE_ENABLED:-1}"
+      REDIS_QUEUE_URL: "${REDIS_QUEUE_URL:-redis://redis-queue:6379/0}"
+      REDIS_QUEUE_USERNAME: "${REDIS_QUEUE_USERNAME:-inframind_queue}"
+      REDIS_QUEUE_PASSWORD: "${REDIS_QUEUE_PASSWORD:?Set REDIS_QUEUE_PASSWORD}"
+      INGESTION_QUEUE_NAME: "${INGESTION_QUEUE_NAME:-inframind-ingestion}"
+      INGESTION_MAX_ATTEMPTS: "${INGESTION_MAX_ATTEMPTS:-5}"
+      INGESTION_BACKOFF_MS: "${INGESTION_BACKOFF_MS:-2000}"
+      WORKER_METRICS_URL: "${WORKER_METRICS_URL:-http://worker:3002/metrics}"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+  redis-queue:
+    # Dedicated durable BullMQ queue Redis (separate from disposable allkeys-lru cache Redis).
+    image: "${INFRAMIND_REDIS_IMAGE:-redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe}"
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        printf 'user default off\nuser inframind_queue on >%s ~im:bull:* +@read +@write +@list +@set +@sortedset +@hash +@stream +@scripting +@pubsub +@connection +@fast -@admin -@dangerous +info\n' "$$REDIS_QUEUE_PASSWORD" > /tmp/queue-users.acl
+        exec redis-server --aclfile /tmp/queue-users.acl --dir /data --bind 0.0.0.0 --port 6379 --protected-mode yes --maxmemory 48mb --maxmemory-policy noeviction --appendonly yes --appendfsync everysec --auto-aof-rewrite-percentage 100 --auto-aof-rewrite-min-size 16mb --save "" --maxclients 64 --tcp-keepalive 60 --loglevel warning
+    environment:
+      REDIS_QUEUE_PASSWORD: "${REDIS_QUEUE_PASSWORD:?Set REDIS_QUEUE_PASSWORD}"
+    user: "999:999"
+    volumes:
+      - redis-queue-data:/data
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=8m,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 15s
+    # Reserve 80 MiB headroom above 48 MiB maxmemory for AOF rewrite CoW fork & Redis runtime.
+    mem_limit: 128m
+    mem_reservation: 48m
+    cpus: 0.20
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_QUEUE_PASSWORD\" redis-cli --user inframind_queue --no-auth-warning ping | grep -qx PONG"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 15s
+    restart: unless-stopped
+    networks: [storage_net]
+  worker:
+    image: "${INFRAMIND_APP_IMAGE:-inframind-app:local}"
+    command: ["node", "dist-server/worker/index.js"]
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=32m,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 25s
+    mem_limit: 384m
+    mem_reservation: 96m
+    cpus: 0.40
+    expose: ["3002"]
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      MONGODB_URI: "mongodb://inframind_app:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}@mongo:27017/inframind?authSource=inframind"
+      OLLAMA_URL: "http://gateway:11435"
+      GATEWAY_AUTH_TOKEN: "${GATEWAY_AUTH_TOKEN:?Set GATEWAY_AUTH_TOKEN}"
+      CHAT_MODEL: "${CHAT_MODEL:-qwen3.5:4b-q4_K_M}"
+      EMBED_MODEL: "${EMBED_MODEL:-qwen3-embedding:0.6b}"
+      AI_EMBED_TIMEOUT_MS: "${AI_EMBED_TIMEOUT_MS:-60000}"
+      AI_SERIALIZE_OLLAMA: "0"
+      KEEP_ALIVE: "${KEEP_ALIVE:--1m}"
+      QUEUE_ENABLED: "1"
+      REDIS_QUEUE_URL: "${REDIS_QUEUE_URL:-redis://redis-queue:6379/0}"
+      REDIS_QUEUE_USERNAME: "${REDIS_QUEUE_USERNAME:-inframind_queue}"
+      REDIS_QUEUE_PASSWORD: "${REDIS_QUEUE_PASSWORD:?Set REDIS_QUEUE_PASSWORD}"
+      INGESTION_QUEUE_NAME: "${INGESTION_QUEUE_NAME:-inframind-ingestion}"
+      INGESTION_MAX_ATTEMPTS: "${INGESTION_MAX_ATTEMPTS:-5}"
+      INGESTION_BACKOFF_MS: "${INGESTION_BACKOFF_MS:-2000}"
+      INGESTION_WORKER_CONCURRENCY: "${INGESTION_WORKER_CONCURRENCY:-1}"
+      INGESTION_STALE_MS: "${INGESTION_STALE_MS:-120000}"
+      INGESTION_RECONCILE_INTERVAL_MS: "${INGESTION_RECONCILE_INTERVAL_MS:-15000}"
+      WORKER_METRICS_PORT: "3002"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+    restart: unless-stopped
+    # Intentionally NOT on inference_net: worker cannot bypass inframind-gateway-1 to reach Ollama directly.
+    networks: [app_net, storage_net]
+  redis:
+    # Version-pinned ARM64-compatible Redis cache (digest pinned on VPS during Phase 7 deploy).
+    image: "${INFRAMIND_REDIS_IMAGE:-redis:7.4-alpine}"
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        printf 'user default off\nuser inframind_app on >%s ~im:* +ping +quit +auth +get +set +del +incr +pexpire +eval +info\n' "$$REDIS_PASSWORD" > /tmp/users.acl
+        exec redis-server --aclfile /tmp/users.acl --bind 0.0.0.0 --port 6379 --protected-mode yes --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no --maxclients 64 --tcp-keepalive 60 --loglevel warning
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=8m,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 10s
+    mem_limit: 96m
+    mem_reservation: 32m
+    cpus: 0.15
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli --user inframind_app --no-auth-warning ping | grep -qx PONG"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 10s
+    restart: unless-stopped
+    networks: [storage_net]
+  gateway:
+    image: "${INFRAMIND_APP_IMAGE:-inframind-app:local}"
+    mem_limit: 128m
+    mem_reservation: 48m
+    cpus: 0.25
+    environment:
+      GATEWAY_CANCEL_GRACE_MS: "${GATEWAY_CANCEL_GRACE_MS:-5000}"
+      GATEWAY_CANCEL_COOLDOWN_MS: "${GATEWAY_CANCEL_COOLDOWN_MS:-2500}"
+      GATEWAY_LINGERING_HARD_CAP_MS: "${GATEWAY_LINGERING_HARD_CAP_MS:-30000}"
+      GATEWAY_STARTUP_COOLDOWN_MS: "${GATEWAY_STARTUP_COOLDOWN_MS:-5000}"
   mongo:
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
     mem_limit: 768m
+    mem_reservation: 256m
   ollama:
-    cpus: 1.5
+    cpus: 1.75
     mem_limit: 6656m
+    mem_reservation: 5888m
     environment:
-      OLLAMA_CONTEXT_LENGTH: "4096"
-      OLLAMA_MAX_LOADED_MODELS: "2"
-      OLLAMA_MAX_QUEUE: "4"
-      LLAMA_ARG_CACHE_RAM: "512"
+      OLLAMA_CONTEXT_LENGTH: "${OLLAMA_CONTEXT_LENGTH:-4096}"
+      OLLAMA_KEEP_ALIVE: "${OLLAMA_KEEP_ALIVE:--1m}"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "${OLLAMA_MAX_LOADED_MODELS:-2}"
+      OLLAMA_MAX_QUEUE: "${OLLAMA_MAX_QUEUE:-4}"
+      LLAMA_ARG_CACHE_RAM: "${LLAMA_ARG_CACHE_RAM:-512}"

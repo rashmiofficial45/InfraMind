@@ -1,3 +1,9 @@
+x-logging: &default-logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build:
@@ -8,11 +14,14 @@ services:
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 15s
+    logging: *default-logging
     ports:
       - "127.0.0.1:3001:3001"
     environment:
       MONGODB_URI: "mongodb://inframind_app:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}@mongo:27017/inframind?authSource=inframind"
-      OLLAMA_URL: "http://ollama:11434"
+      OLLAMA_URL: "http://gateway:11435"
+      GATEWAY_AUTH_TOKEN: "${GATEWAY_AUTH_TOKEN:-}"
       CHAT_MODEL: "${CHAT_MODEL:-qwen3.5:4b-q4_K_M}"
       EMBED_MODEL: "${EMBED_MODEL:-qwen3-embedding:0.6b}"
       CHAT_CONTEXT: "${CHAT_CONTEXT:-4096}"
@@ -20,7 +29,32 @@ services:
       AI_QUEUE_LIMIT: "${AI_QUEUE_LIMIT:-4}"
       AI_QUEUE_TIMEOUT_MS: "${AI_QUEUE_TIMEOUT_MS:-15000}"
       AI_TIMEOUT_MS: "${AI_TIMEOUT_MS:-180000}"
+      AI_EMBED_TIMEOUT_MS: "${AI_EMBED_TIMEOUT_MS:-60000}"
+      AI_SERIALIZE_OLLAMA: "${AI_SERIALIZE_OLLAMA:-0}"
+      PROMPT_TOKEN_CALIBRATION: "${PROMPT_TOKEN_CALIBRATION:-1}"
+      EMBED_CACHE_ENABLED: "${EMBED_CACHE_ENABLED:-1}"
+      EMBED_CACHE_MAX_ENTRIES: "${EMBED_CACHE_MAX_ENTRIES:-256}"
+      EMBED_CACHE_MAX_BYTES: "${EMBED_CACHE_MAX_BYTES:-4194304}"
+      EMBED_CACHE_TTL_MS: "${EMBED_CACHE_TTL_MS:-600000}"
+      REDIS_ENABLED: "${REDIS_ENABLED:-0}"
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      REDIS_USERNAME: "${REDIS_USERNAME:-inframind_app}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      REDIS_COMMAND_TIMEOUT_MS: "${REDIS_COMMAND_TIMEOUT_MS:-100}"
+      EMBED_L2_TTL_MS: "${EMBED_L2_TTL_MS:-86400000}"
+      EMBED_L2_LEASE_ENABLED: "${EMBED_L2_LEASE_ENABLED:-1}"
+      EMBED_L2_LEASE_MS: "${EMBED_L2_LEASE_MS:-15000}"
+      EMBED_L2_LEASE_WAIT_MS: "${EMBED_L2_LEASE_WAIT_MS:-1500}"
+      QUEUE_ENABLED: "${QUEUE_ENABLED:-0}"
+      REDIS_QUEUE_URL: "${REDIS_QUEUE_URL:-redis://redis-queue:6379/0}"
+      REDIS_QUEUE_USERNAME: "${REDIS_QUEUE_USERNAME:-inframind_queue}"
+      REDIS_QUEUE_PASSWORD: "${REDIS_QUEUE_PASSWORD:-}"
+      INGESTION_QUEUE_NAME: "${INGESTION_QUEUE_NAME:-inframind-ingestion}"
+      INGESTION_MAX_ATTEMPTS: "${INGESTION_MAX_ATTEMPTS:-5}"
+      INGESTION_BACKOFF_MS: "${INGESTION_BACKOFF_MS:-2000}"
+      WORKER_METRICS_URL: "${WORKER_METRICS_URL:-http://worker:3002/metrics}"
       RAG_TOP_K: "${RAG_TOP_K:-4}"
+      # App-level KEEP_ALIVE is sent on every Ollama API request and overrides OLLAMA_KEEP_ALIVE.
       KEEP_ALIVE: "${KEEP_ALIVE:-1m}"
       BRAVE_SEARCH_API_KEY: "${BRAVE_SEARCH_API_KEY:-}"
       CLERK_PUBLISHABLE_KEY: "${CLERK_PUBLISHABLE_KEY:-}"
@@ -31,19 +65,23 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
-      ollama:
-        condition: service_started
+      gateway:
+        condition: service_healthy
     healthcheck:
+      # Liveness/DB check only: intentionally independent of Ollama so model loading cannot trigger restarts.
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 20s
       timeout: 5s
       retries: 4
+      start_period: 30s
     restart: unless-stopped
     networks: [app_net, storage_net]
 
   mongo:
     image: mongo:8.0
     command: ["mongod", "--wiredTigerCacheSizeGB", "1"]
+    stop_grace_period: 30s
+    logging: *default-logging
     environment:
       MONGO_INITDB_ROOT_USERNAME: inframind_root
       MONGO_INITDB_ROOT_PASSWORD: "${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}"
@@ -57,25 +95,85 @@ services:
       interval: 10s
       timeout: 5s
       retries: 8
+      start_period: 20s
     restart: unless-stopped
     networks: [storage_net]
 
+  gateway:
+    build:
+      context: .
+      target: "${INFRAMIND_RUNTIME_TARGET:-runtime}"
+    command: ["node", "dist-server/gateway/index.js"]
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 25s
+    logging: *default-logging
+    expose: ["11435"]
+    environment:
+      GATEWAY_HOST: "0.0.0.0"
+      GATEWAY_PORT: "11435"
+      GATEWAY_UPSTREAM_URL: "http://ollama:11434"
+      GATEWAY_AUTH_TOKEN: "${GATEWAY_AUTH_TOKEN:-}"
+      GATEWAY_MAX_CONCURRENCY: "${GATEWAY_MAX_CONCURRENCY:-1}"
+      GATEWAY_INTERACTIVE_QUEUE_LIMIT: "${GATEWAY_INTERACTIVE_QUEUE_LIMIT:-4}"
+      GATEWAY_BACKGROUND_QUEUE_LIMIT: "${GATEWAY_BACKGROUND_QUEUE_LIMIT:-8}"
+      GATEWAY_FAIRNESS_SKIPS: "${GATEWAY_FAIRNESS_SKIPS:-2}"
+      GATEWAY_QUEUE_TIMEOUT_MS: "${GATEWAY_QUEUE_TIMEOUT_MS:-120000}"
+      GATEWAY_UPSTREAM_TIMEOUT_MS: "${GATEWAY_UPSTREAM_TIMEOUT_MS:-180000}"
+      GATEWAY_EMBED_TIMEOUT_MS: "${GATEWAY_EMBED_TIMEOUT_MS:-60000}"
+      GATEWAY_CANCEL_GRACE_MS: "${GATEWAY_CANCEL_GRACE_MS:-5000}"
+      GATEWAY_CANCEL_COOLDOWN_MS: "${GATEWAY_CANCEL_COOLDOWN_MS:-2500}"
+      GATEWAY_LINGERING_HARD_CAP_MS: "${GATEWAY_LINGERING_HARD_CAP_MS:-30000}"
+      GATEWAY_STARTUP_COOLDOWN_MS: "${GATEWAY_STARTUP_COOLDOWN_MS:-0}"
+      GATEWAY_CIRCUIT_FAILURE_THRESHOLD: "${GATEWAY_CIRCUIT_FAILURE_THRESHOLD:-3}"
+      GATEWAY_CIRCUIT_RESET_TIMEOUT_MS: "${GATEWAY_CIRCUIT_RESET_TIMEOUT_MS:-15000}"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:11435/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
+    restart: unless-stopped
+    networks: [app_net, inference_net]
+
   ollama:
     image: ollama/ollama:0.40.21
+    stop_grace_period: 15s
+    logging: *default-logging
     environment:
       OLLAMA_NO_CLOUD: "1"
       OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_CONTEXT_LENGTH: "${OLLAMA_CONTEXT_LENGTH:-4096}"
+      OLLAMA_KEEP_ALIVE: "${OLLAMA_KEEP_ALIVE:-1m}"
       OLLAMA_MAX_LOADED_MODELS: "${OLLAMA_MAX_LOADED_MODELS:-1}"
+      OLLAMA_MAX_QUEUE: "${OLLAMA_MAX_QUEUE:-4}"
     volumes:
       - ollama-models:/root/.ollama
+    healthcheck:
+      # ollama/ollama:0.40.21 ships only /usr/bin/ollama and /usr/bin/sh (no curl/wget/nc).
+      # `ollama list` queries /api/tags without loading model weights or running inference (~80 ms).
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     restart: unless-stopped
-    networks: [app_net]
+    networks: [inference_net]
 
 networks:
   app_net:
+  inference_net:
+    internal: true
   storage_net:
     internal: true
 
 volumes:
   mongo-data:
   ollama-models:
+  redis-queue-data:
