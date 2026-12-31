@@ -1,0 +1,19 @@
+[Unit]
+Description=Encrypted InfraMind backup
+Wants=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/inframind-backup/backup.env
+ExecStart=/home/ubuntu/infra-mind-app/deploy/backup-inframind.sh run
+# Runs even after a timeout or kill, so the app can never stay paused.
+ExecStopPost=/home/ubuntu/infra-mind-app/deploy/backup-inframind.sh resume
+TimeoutStartSec=1800
+Nice=15
+CPUWeight=20
+IOSchedulingClass=idle
+MemoryMax=512M
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
