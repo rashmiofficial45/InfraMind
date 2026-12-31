@@ -6,7 +6,8 @@ import express from 'express';
 import { generateKeyPair, SignJWT } from 'jose';
 import mongoose from 'mongoose';
 import { groupMatches } from '../client/src/space-results.js';
-import { requireAccount } from './auth.js';
+import { requireAccount, setActiveRateLimiter } from './auth.js';
+import { DistributedRateLimiter } from './rate-limit.js';
 import { clerkAuth, visitorBoundary } from './clerk.js';
 import { readConfig } from './config.js';
 import { knowledgeRoutes, reconcileDocuments } from './knowledge.js';
@@ -24,9 +25,12 @@ test('space writes serialize case-insensitive IDs, skip cancelled work and relea
   let unlock!: () => void;
   const gate = new Promise<void>(resolve => { unlock = resolve; });
   const hold = withSpaceWrite('A', async () => { order.push('A'); await gate; throw Error('failed write'); });
+  // The mixed-case IDs must share a queue. If cancellation breaks the chain, the last writer can
+  // run before the held write releases its lock.
   const cancelled = withSpaceWrite('a', async () => order.push('unexpected'), signal.signal);
   const next = withSpaceWrite('A', async () => order.push('next'));
   signal.abort();
+  // B must finish while A is blocked. A global lock would deadlock this ordering.
   await withSpaceWrite('B', async () => order.push('B'));
   assert.deepEqual(order, ['A', 'B']);
   unlock();
@@ -55,6 +59,8 @@ test('private spaces isolate files, search and saved chat across signed-in accou
     return /cache|resolver/i.test(text) ? [1, 0] : [0, 1];
   });
   ai.generate = async (_prompt, emit) => { await emit('{"lines":[1]}'); return {}; };
+  // Use a test issuer so both account identities pass through real token verification without
+  // requiring a hosted sign-in.
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const issuer = 'https://issuer.example.test';
   const origin = 'https://app.example.test';
@@ -68,7 +74,7 @@ test('private spaces isolate files, search and saved chat across signed-in accou
   app.use('/conversations', conversationRoutes);
   // Independent router instance keeps the file-scope cases in a fresh rate-limit window.
   const scoped=workflowRoutes(ai,new Retrieval(ai,config.embed),config.embed);
-  app.use((req,res,next)=>req.body?.fileId ? scoped(req,res,next) : next());
+  app.use((req,res,next)=>req.body?.fileId || req.body?.general ? scoped(req,res,next) : next());
   app.use(workflowRoutes(ai, new Retrieval(ai, config.embed), config.embed));
   app.use(((error, _req, res, _next) => res.sendStatus(error.status || (error.code === 11000 ? 409 : 500))) as express.ErrorRequestHandler);
   const dbName = 'inframind_spaces_' + randomUUID().replaceAll('-', '');
@@ -155,6 +161,44 @@ test('private spaces isolate files, search and saved chat across signed-in accou
     await reconcileDocuments();
   });
 
+  await t.test('empty folders allow opt-in general chat, scoped follow-ups and no document citations', async child => {
+    const chat = { spaceId: separate, general: true, question: 'What is a resolver?' };
+    const reply: Ollama['generalChat'] = async (_question, _history, emit) => {
+      await emit('A resolver ');
+      await emit('looks up names.');
+      return {};
+    };
+    const generate = child.mock.method(ai, 'generalChat', reply);
+    const embed = child.mock.method(ai, 'embed');
+    assert.equal((await call(other, '/chat', 'POST', chat)).status, 404);
+    assert.equal((await call(owner, '/chat', 'POST', { ...chat, mode: 'web' })).status, 400);
+    assert.equal((await call(owner, '/chat', 'POST', { ...chat, spaceId: id, fileId })).status, 400);
+    assert.equal((await call(owner, '/chat', 'POST', { ...chat, spaceId: id })).status, 409);
+    assert.equal(generate.mock.callCount(), 0);
+    const request = async (body: object) => {
+      const response = await call(owner, '/chat', 'POST', body);
+      assert.equal(response.status, 200);
+      const frames = (await response.text()).trim().split('\n\n').map(line => JSON.parse(line.slice(6)));
+      const done = frames.at(-1);
+      assert.equal(done.type, 'done');
+      assert.equal(done.state, 'general');
+      assert.deepEqual(done.sources, []);
+      assert.deepEqual(done.citations, []);
+      assert.equal(done.answer, 'A resolver looks up names.');
+      assert.equal(frames.filter(frame => frame.type === 'token').map(frame => frame.text).join(''), done.answer);
+      return done;
+    };
+    const first = await request(chat);
+    const conversationId = first.conversationId;
+    await request({ ...chat, conversationId, question: 'Can you give an example?' });
+    assert.equal(generate.mock.calls[1].arguments[1][0].answer, first.answer);
+    assert.equal(embed.mock.callCount(), 0);
+    const path = '/conversations/' + conversationId;
+    assert.equal((await (await call(owner, path)).json()).turns[1].state, 'general');
+    assert.equal((await call(other, path)).status, 404);
+    assert.equal((await call(owner, path, 'DELETE')).status, 204);
+  });
+
   await t.test('search and generation stay inside a space, including empty spaces', async () => {
     for (const strategy of ['keyword', 'semantic', 'hybrid']) {
       const response = await call(owner, '/retrieve', 'POST', { ...search, strategy });
@@ -188,6 +232,7 @@ test('private spaces isolate files, search and saved chat across signed-in accou
     const saved = await (await call(owner, '/conversations/' + chat._id)).json();
     assert.deepEqual(saved.turns[0].sources, []);
     assert.doesNotMatch(JSON.stringify(saved), /28 seconds/);
+    assert.equal((await call(owner, '/chat', 'POST', { spaceId: id, conversationId: chat._id, question, general: true })).status, 409);
     assert.equal((await call(owner, space, 'DELETE')).status, 409);
     assert.equal((await call(owner, '/conversations/' + chat._id, 'DELETE')).status, 204);
     assert.equal((await call(owner, space, 'DELETE')).status, 204);
@@ -220,6 +265,7 @@ test('private spaces isolate files, search and saved chat across signed-in accou
     }finally{ai.embed=original;}
   });
   await t.test('file selection is restricted to active files in the requested space',async()=>{
+    setActiveRateLimiter(new DistributedRateLimiter());
     const document=await SpaceFile.findOne({spaceId:separate,status:'ready'}).lean();
     assert.ok(document);
     const fileId=String(document._id);

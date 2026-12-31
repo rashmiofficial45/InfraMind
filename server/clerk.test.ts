@@ -49,6 +49,15 @@ test('Clerk sessions are verified, isolated, and denied private operations', asy
     for (const path of ['/admin/users', '/documents', '/incidents', '/overview', '/observability', '/retrieve', '/evaluation'])
       assert.equal((await call(path)).status, 403);
     assert.equal((await call('/chat', token, { incidentId: 'private' })).status, 403);
+    assert.equal((await call('/chat/cancel', token, { cancelId: '00000000-0000-4000-8000-000000000001' })).status, 200);
+    assert.equal((await call('/chat/cancel', token)).status, 403);
+    // Upload controls belong to the owner of a personal space. The route checks that ownership.
+    const upload = '/spaces/' + 'a'.repeat(24) + '/files/' + 'b'.repeat(24);
+    for (const action of ['cancel', 'retry', 'reindex']) assert.equal((await call(upload + '/' + action, token, {})).status, 200, action);
+    assert.equal((await call(upload + '/status')).status, 200);
+    for (const path of [upload + '/samples', upload + '/cancel/extra', '/documents/' + 'b'.repeat(24) + '/cancel'])
+      assert.equal((await call(path, token, {})).status, 403, path);
+    assert.equal((await call(upload + '/cancel')).status, 403);
   } finally { server.close(); }
 });
 
