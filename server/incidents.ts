@@ -36,6 +36,8 @@ incidentRoutes.patch('/:id', allow('admin', 'operator'), async (req, res) => {
   const current = await Incident.findById(id).select('status resolution updatedAt').lean();
   if (!current) throw new HttpError(404, 'Incident not found.');
   ensureResolution(changes.status ?? current.status, changes.resolution ?? current.resolution ?? '');
+  // Validate and update the same incident version. A concurrent edit could invalidate the
+  // resolution check, and the old vector describes the previous incident text.
   const result = await Incident.findOneAndUpdate({ _id: id, updatedAt: current.updatedAt }, {
     $set: changes, $unset: { embedding: '', embeddingModel: '' },
   }, { returnDocument: 'after' }).select(incidentFields).lean();

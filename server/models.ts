@@ -1,5 +1,5 @@
 import { Schema, model } from 'mongoose';
-import { incidentStatuses, priorities, roles } from '../shared/contracts.js';
+import { documentStatuses, incidentStatuses, priorities, roles } from '../shared/contracts.js';
 
 const objectId = Schema.Types.ObjectId;
 
@@ -9,11 +9,20 @@ const reindexSchema = new Schema({
   completed: { type: Number, required: true },
 }, { _id: false });
 
+const stageTimingsSchema = new Schema({
+  queueWaitMs: Number,
+  extractMs: Number,
+  chunkMs: Number,
+  embedMs: Number,
+  indexMs: Number,
+  totalMs: Number,
+}, { _id: false });
+
 const docSchema = new Schema({
   spaceId: objectId,
   title: { type: String, required: true },
   parts: { type: Number, required: true },
-  status: { type: String, required: true, enum: ['indexing', 'paused', 'ready', 'deleting'] },
+  status: { type: String, required: true, enum: documentStatuses },
   embeddingModel: { type: String, required: true },
   visibility: { type: String, enum: ['workspace', 'admin'], default: 'workspace' },
   sampleKey: String,
@@ -28,10 +37,34 @@ const docSchema = new Schema({
   ocrPages: Number,
   ocrEnabled: Boolean,
   unindexedPages: { type: [Number], default: undefined },
+  // Phase 8 durable ingestion, CAS, outbox & observability fields (all additive & optional).
+  processingVersion: { type: Number, default: 0 },
+  generation: { type: Number, default: 1 },
+  jobId: String,
+  correlationId: String,
+  workerId: String,
+  attempt: Number,
+  maxAttempts: Number,
+  enqueueState: { type: String, enum: ['pending', 'enqueued', 'not_needed'] },
+  enqueueAttempts: Number,
+  nextEnqueueAt: Date,
+  outboxLastError: String,
+  lastErrorCode: String,
+  lastErrorMessage: String,
+  queuedAt: Date,
+  startedAt: Date,
+  finishedAt: Date,
+  heartbeatAt: Date,
+  stageTimings: { type: stageTimingsSchema, default: undefined },
 }, { timestamps: true });
 docSchema.index({ sampleKey: 1, embeddingModel: 1, visibility: 1 }, { unique: true, partialFilterExpression: { sampleKey: { $exists: true } } });
+// Deduplicate within a visibility level. An admin-only copy must never prevent a workspace copy of
+// the same file from being indexed.
 docSchema.index({ sourceDigest: 1, visibility: 1 }, { unique: true, partialFilterExpression: { sourceDigest: { $type: 'string' } } });
 docSchema.index({ status: 1, embeddingModel: 1 });
+docSchema.index({ status: 1, visibility: 1, createdAt: -1 });
+docSchema.index({ status: 1, enqueueState: 1, nextEnqueueAt: 1 });
+docSchema.index({ status: 1, heartbeatAt: 1 });
 
 const chunkSchema = new Schema({
   documentId: { type: objectId, required: true, index: true },
@@ -41,9 +74,12 @@ const chunkSchema = new Schema({
   revision: String,
   text: { type: String, required: true },
   embedding: { type: [Number], required: true },
+  // Optional precomputed squared L2 norm (backward compatible with existing chunks).
+  embeddingNorm: Number,
   embeddingModel: { type: String, required: true },
 }, { timestamps: true });
 chunkSchema.index({ documentId: 1, revision: 1 });
+chunkSchema.index({ documentId: 1, revision: 1, part: 1 });
 
 const incidentSchema = new Schema({
   title: { type: String, required: true },
@@ -54,6 +90,8 @@ const incidentSchema = new Schema({
   embedding: { type: [Number], default: undefined },
   embeddingModel: String,
 }, { timestamps: true });
+incidentSchema.index({ createdAt: -1 });
+incidentSchema.index({ status: 1, updatedAt: -1 });
 
 const userSchema = new Schema({
   email: { type: String, required: true, unique: true },
@@ -85,24 +123,32 @@ const lookupSchema = new Schema({
 }, { _id: false });
 
 const executionSchema = new Schema({
+  authMs: Number,
+  gatewayQueueMs: Number,
   embeddingMs: Number,
   generations: { type: [new Schema({
-    promptTokens: Number, tokens: Number, tokensPerSecond: Number,
-    modelLoadMs: Number, promptEvalMs: Number, generationMs: Number, firstTokenMs: Number,
+    promptTokens: Number, tokens: Number, tokensPerSecond: Number, promptTokensPerSecond: Number,
+    modelLoadMs: Number, promptEvalMs: Number, generationMs: Number, totalDurationMs: Number,
+    firstTokenMs: Number, gatewayQueueMs: Number, doneReason: String, truncated: Boolean,
   }, { _id: false })], default: undefined },
   stages: [new Schema({ name: String, elapsedMs: Number }, { _id: false })],
   elapsedMs: Number, firstTextMs: Number, evidenceCount: Number,
   requestedParts: Number, coveredParts: Number, toolCalls: Number, model: String,
+  embedCacheHits: Number, embedCacheMisses: Number, estimatedPromptTokens: Number, promptOverflow: Boolean,
 }, { _id: false });
+
+const scopedFileSchema = new Schema({ id: String, title: String }, { _id: false });
 
 const turnSchema = new Schema({
   execution: { type: executionSchema, default: undefined },
   tool: { type: lookupSchema, default: undefined },
+  scopedFile: { type: scopedFileSchema, default: undefined },
+  askedAt: Date,
   question: { type: String, required: true },
   answer: { type: String, required: true },
   sources: [evidenceSchema],
   citations: { type: [citationSchema], default: undefined },
-  state: { type: String, required: true, enum: ['answered', 'partial', 'abstained', 'insufficient'] },
+  state: { type: String, required: true, enum: ['answered', 'partial', 'abstained', 'insufficient', 'general'] },
 }, { _id: false });
 
 const conversationSchema = new Schema({
@@ -114,6 +160,7 @@ const conversationSchema = new Schema({
 }, { timestamps: true, optimisticConcurrency: true });
 conversationSchema.index({ ownerId: 1, updatedAt: -1 });
 conversationSchema.index({ ownerId: 1, pinned: -1, updatedAt: -1, _id: -1 });
+conversationSchema.index({ spaceId: 1 });
 
 const operationSchema = new Schema({
   kind: { type: String, required: true },
@@ -123,17 +170,32 @@ const operationSchema = new Schema({
   stage: String,
   errorCode: String,
   parsingMs: Number,
+  authMs: Number,
   retrievalMs: Number,
   embeddingMs: Number,
   queueMs: Number,
+  gatewayQueueMs: Number,
+  promptBuildMs: Number,
+  validationMs: Number,
   firstResponseMs: Number,
+  firstVisibleAnswerMs: Number,
   firstTokenMs: Number,
   modelLoadMs: Number,
   promptEvalMs: Number,
   generationMs: Number,
+  totalDurationMs: Number,
   promptTokens: Number,
+  promptTokensPerSecond: Number,
   tokens: Number,
   tokensPerSecond: Number,
+  doneReason: String,
+  truncated: Boolean,
+  estimatedPromptTokens: Number,
+  promptBudgetTokens: Number,
+  droppedEvidenceCount: Number,
+  promptOverflow: Boolean,
+  embedCacheHits: Number,
+  embedCacheMisses: Number,
   chunkCount: Number,
   sourceCount: Number,
   citationCount: Number,
@@ -150,7 +212,11 @@ spaceSchema.index({ ownerId: 1, nameKey: 1 }, { unique: true });
 const privateFiles = docSchema.clone();
 privateFiles.path('spaceId').required(true);
 privateFiles.clearIndexes();
+// Scope duplicates to one space so a match elsewhere reveals nothing about another library.
 privateFiles.index({ spaceId: 1, sourceDigest: 1 }, { unique: true });
+privateFiles.index({ spaceId: 1, status: 1, createdAt: -1 });
+privateFiles.index({ status: 1, enqueueState: 1, nextEnqueueAt: 1 });
+privateFiles.index({ status: 1, heartbeatAt: 1 });
 export const Space = model('Space', spaceSchema);
 export const SpaceFile = model('SpaceFile', privateFiles);
 export const SpaceChunk = model('SpaceChunk', chunkSchema);

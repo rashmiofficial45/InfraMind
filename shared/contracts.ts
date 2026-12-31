@@ -23,6 +23,66 @@ export interface SpaceRecord {
   parts: number;
 }
 
+export const documentStatuses = [
+  'uploaded',
+  'queued',
+  'extracting',
+  'chunking',
+  'embedding',
+  'indexing',
+  'ready',
+  'retrying',
+  'failed',
+  'cancelled',
+  'paused',
+  'deleting',
+] as const;
+export type DocumentStatus = typeof documentStatuses[number];
+
+export interface IngestionStageTimings {
+  queueWaitMs?: number;
+  extractMs?: number;
+  chunkMs?: number;
+  embedMs?: number;
+  indexMs?: number;
+  totalMs?: number;
+}
+
+export interface DocumentProgressRecord {
+  _id: string;
+  title: string;
+  status: DocumentStatus;
+  parts: number;
+  indexedParts?: number;
+  indexedPage?: number;
+  pages?: number;
+  unindexedPages?: number[];
+  jobId?: string;
+  generation?: number;
+  processingVersion?: number;
+  attempt?: number;
+  maxAttempts?: number;
+  enqueueState?: 'pending' | 'enqueued' | 'not_needed';
+  reindexing?: boolean;
+  lastErrorCode?: string;
+  lastErrorMessage?: string;
+  queuedAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  stageTimings?: IngestionStageTimings;
+}
+
+export interface IngestionAccepted {
+  documentId: string;
+  jobId: string;
+  generation: number;
+  status: DocumentStatus;
+  enqueueState: 'pending' | 'enqueued';
+  alreadyIndexed?: boolean;
+  duplicate?: boolean;
+  title: string;
+}
+
 export interface DocumentRecord {
   _id: string;
   title: string;
@@ -33,6 +93,10 @@ export interface DocumentRecord {
   indexVersion?: number;
   indexState?: 'current' | 'outdated' | 'unavailable' | 'reindexing' | 'failed';
   indexProgress?: { completed: number; total: number };
+  status?: DocumentStatus;
+  jobId?: string;
+  generation?: number;
+  processingVersion?: number;
   pages?: number;
   ocrPages?: number;
   unindexedPages?: number[];
@@ -48,6 +112,8 @@ export interface Incident {
   createdAt: string;
 }
 
+// A document may contribute several passages to one answer. Use id for the numbered citation and
+// recordId to identify the underlying document or incident.
 export interface Evidence {
   id: number;
   recordId: string;
@@ -63,6 +129,9 @@ export interface Evidence {
   keyword: number;
 }
 
+// Source IDs refer to evidence within this turn. The marker offset indexes the answer, while each
+// half-open range indexes the original source text. Both use JavaScript string offsets, so
+// formatting either string first can move the highlight.
 export interface Citation {
   sourceId: number;
   at: number;
@@ -72,11 +141,15 @@ export interface Citation {
 export interface Turn {
   execution?: import('./execution.js').ExecutionDetails;
   tool?: import('./lookup.js').ToolResult;
+  /** When the question arrived. Chats saved before this field existed do not have it. */
+  askedAt?: string;
+  /** Optional file scope pinned when this question was submitted (distinct from unsent draft tags). */
+  scopedFile?: { id: string; title: string };
   question: string;
   answer: string;
   sources: Evidence[];
   citations?: Citation[];
-  state: 'answered' | 'partial' | 'abstained';
+  state: 'answered' | 'partial' | 'abstained' | 'general';
 }
 
 export interface Conversation {

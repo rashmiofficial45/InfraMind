@@ -160,15 +160,101 @@ export function definition(q: string, sources: Evidence[]) {
   return hits;
 }
 
+export function singleTermDefinition(question: string) {
+  const match = /^(?:what (?:is|are)|define)\s+(?:an?\s+)?([\p{L}\d][\p{L}\d_-]{1,39})[?.!]*$/iu.exec(
+    question.split('\n')[0].trim(),
+  );
+  const term = match?.[1];
+  if (
+    !term ||
+    /^(?:it|this|that|those|these|there|next|wrong|broken|new|status|time|date|price|cost|total|fee|limit|quota|error|issue|problem|threshold|budget|policy|rate|value|result|answer|difference|change|average|sum|ratio|size|name|owner|plan|goal|step|rule|list)$/i.test(
+      term,
+    )
+  )
+    return;
+  return term;
+}
+
+export function definesTerm(term: string, text: string, title?: string) {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const word = `(?:^|[^\\p{L}\\p{N}])${escaped}(?=[^\\p{L}\\p{N}]|$)`;
+  if (title && new RegExp(word, 'iu').test(title)) return true;
+  // Require a definitional link around the term itself so a passing mention inside an unrelated
+  // troubleshooting checklist (e.g. "host, port, DNS and timeouts") cannot satisfy "what is DNS?".
+  return new RegExp(
+    `${word}(?:\\s*\\([^)]{1,60}\\))?\\s*(?::|—|–|-\\s|\\(|\\b(?:is|are|was|were|means|refers to|stands for|represents|defines|describes|provides|allows|enables|converts|translates|maps)\\b)`,
+    'iu',
+  ).test(text) || new RegExp(`\\(${escaped}\\)\\s*(?:is|are|was|were|means|refers to|stands for|:|—|–)`, 'iu').test(text);
+}
+
 // Evaluate constraints against the cited spans, never the uncited page tail.
+// A short question about "the wait" or "the limit" depends on the subject under discussion. One that
+// names a product, a code, a year or a longer subject stands alone.
+export function ellipticalFollow(question: string) {
+  const q = question.trim();
+  return !/[\n\d]/.test(q) && !/\s[A-Z]/.test(q.replace(/^(?:And|So|Then)\s/, '')) &&
+    /^(?:(?:and|so|then) )?(?:how (?:long|much|many|often|big|hot|high|far|fast)|when|where|who|what|which|why) (?:is|are|was|were|does|do|did) the [a-z-]+(?: (?:last|take|apply|start|end|open|close|time|period|limit))?[?.!]*$/i.test(q);
+}
+
+const functionWord = /\b(?:the|a|an|is|are|was|were|of|to|and|for|in|on|with|please|me|you|this|that)\b/i;
+const questionWord = /^(?:what|how|when|where|which|does|its|was|were|they|who|whom|whose|why|long|many|much|often|need|needed|tell|please|show|list|find)$/;
+
+// A quote can be copied exactly and still have nothing to do with the question. Reject an answer when
+// no cited passage shares a single word with an English question, including the file name.
+export function unrelatedEvidence(question: string, citations: Citation[], sources: Evidence[]) {
+  if (!functionWord.test(question)) return false;
+  const asked = [...contentWords(question.replace('\nPrevious topic: ', ' '))].filter(word => !questionWord.test(word) && /^[a-z]+$/.test(word));
+  if (!asked.length || !citations.length) return false;
+  const stem = (word: string) => word.replace(/(?:ing|ed|es|s|e)$/, '').slice(0, 6);
+  const cited = sources.filter(source => citations.some(citation => citation.sourceId === source.id));
+  return cited.every(source => {
+    const text = source.title + ' ' + (source.section ?? '') + ' ' + source.text;
+    if (!functionWord.test(text) || (source.semantic ?? 0) >= confidentMatch) return false;
+    const found = new Set([...contentWords(text)].map(stem));
+    return !asked.some(word => found.has(stem(word)));
+  });
+}
+// Semantic similarity above this level is accepted without shared words, so a paraphrase survives.
+const confidentMatch = 0.62;
+
+// "Unit 7" and "unit 6" differ by one character, so both search and a small model confuse them.
+const numberedThing = /\b(unit|section|chapter|step|room|bay|gate|zone|site|building|floor|station|phase|lot|batch|machine|tank|server|node|rack|clause|article|appendix|block|sector|plant|reactor|pump|line)s?\s+(?:no\.?\s*|number\s+|#\s*)?(\d{1,5}[a-z]?)\b/gi;
+const numbered = (text: string) => [...text.matchAll(numberedThing)].map(match => ({ noun: match[1].toLowerCase(), number: match[2].toLowerCase() }));
+
+/** Whether a text is about another numbered item than the one asked for. Undefined when it names neither. */
+export function namesAskedItem(question: string, text: string): boolean | undefined {
+  const current = question.split('\n')[0];
+  if (/\b(?:than|others?|compare|compared|versus|vs|all|each|every|between|except|before|after|next|previous|through)\s+(?:the\s+)?[a-z]*\s*\d|\b(?:compare|other|others|each|every)\b|\bfrom\b.+\bto\b/i.test(current)) return;
+  const asked = numbered(current);
+  if (!asked.length) return;
+  const named = numbered(text).filter(item => asked.some(want => want.noun === item.noun));
+  if (!named.length) return;
+  return asked.some(want => named.some(item => item.noun === want.noun && item.number === want.number));
+}
+
+/** Drop passages about unit 6 from a question about unit 7, when a passage about unit 7 was found. */
+export function askedItemOnly(question: string, sources: Evidence[]) {
+  const about = sources.map(source => namesAskedItem(question, [source.title, source.section ?? '', source.text].join(' ')));
+  return about.includes(true) ? sources.filter((_, index) => about[index] !== false) : sources;
+}
+
 export function supportedScope(question: string, citations: Citation[], sources: Evidence[]) {
   const evidence = citations.map((c) => {
     const passage = sources.find((s) => s.id === c.sourceId);
     return plain(c.ranges.map((r) => passage?.text.slice(r.start, r.end)).join(' '));
   });
   if (!coversQuarters(question,evidence)) return false;
+  if (citations.length && (evidence.every(text => namesAskedItem(question, text) === false) ||
+      citations.every(c => namesAskedItem(question, sources.find(s => s.id === c.sourceId)?.text ?? '') === false))) return false;
   const [current,previous]=question.split('\nPrevious topic: ');
   const body=evidence.join(' ');
+  const defTerm = singleTermDefinition(current);
+  if (defTerm) {
+    const citedTitles = citations
+      .map((c) => sources.find((s) => s.id === c.sourceId)?.title ?? '')
+      .join(' ');
+    if (!definesTerm(defTerm, body, citedTitles)) return false;
+  }
   const contact=/\b(phone|telephone|fax|extension|mobile|office) (?:number|no\.)\b/i.exec(current);
   if (contact) {
     const field=contact[1].toLowerCase();
@@ -185,7 +271,9 @@ export function supportedScope(question: string, citations: Citation[], sources:
       const source=sources.find(s=>s.id===c.sourceId);
       return source && [...contentWords(source.title+' '+source.text)].some(t=>prior.has(t) && !/^(?:what|how|when|where|which|does|its|was|they|why)$/.test(t));
     });
-    if(prior.size>=3 && !relevant)return false;
+    // A new subject is allowed when the cited text itself uses the word the question asks about.
+    const named=ellipticalFollow(current) && [...contentWords(current)].some(t=>!questionWord.test(t) && words(body).has(t));
+    if(prior.size>=3 && !relevant && !named)return false;
   }
   const literals = phrases(question),
     periods = years(question);
@@ -491,7 +579,24 @@ export function pdfSupport(question: string, lines: {text:string;source?:number}
   const terms = [...contentWords(question)];
   if (terms.length < 3) return true;
   const found = contentWords(lines.map(l=>l.text).join(' '));
-  return terms.filter(t=>found.has(t)).length >= 2;
+  return terms.filter(t=>found.has(t)).length >= 2 || procedureSupport(current, lines, sources);
+}
+
+const joinVerb = (text: string) => text.replace(/\b(shut|start|set|back|log|sign|clean|power|roll) (down|up|in|out|on|off|back)\b/gi, '$1$2');
+
+// A step seldom repeats the question. The heading above it says which task it belongs to and the file
+// name says what it is about, so "Shutdown / Close the gas valve" covers "steps to shut down the kiln".
+function procedureSupport(question: string, lines: {source?:number}[], sources: Evidence[]) {
+  if (!/\b(?:steps?|procedure|instructions)\b/i.test(question)) return false;
+  const asked = [...contentWords(joinVerb(question))].filter(word => !/^(?:steps?|procedures?|instructions?|needed|required|necessary|taken|followed)$/.test(word) && !questionWord.test(word));
+  const task = /\bto ([a-z]{3,})\b/i.exec(joinVerb(question))?.[1].toLowerCase();
+  const stem = (word: string) => word.replace(/(?:ing|ed|es|s|e)$/, '');
+  return lines.length > 0 && lines.every(line => {
+    const source = sources.find(item => item.id === line.source);
+    if (!source) return false;
+    const found = contentWords(joinVerb([source.title, source.section ?? '', source.text].join(' ')));
+    return asked.filter(word => found.has(word)).length >= 2 && (!task || [...found].some(word => stem(word) === stem(task)));
+  });
 }
 
 // Limit long prose prompts to passages around strong matches. Keep every
@@ -527,6 +632,18 @@ export function proseWindow<T extends {source:number;text:string}>(question:stri
 export function coversQuarters(question: string, texts: string[]) {
   const quarters = plain(question).match(/\bq[1-4](?: (?:19|20)\d{2})?\b/g) ?? [];
   return quarters.every((q) => texts.some((t) => new RegExp('\\b' + q + '\\b').test(plain(t))));
+}
+
+// Abstain early when a question requests a specific month (e.g. "March 2025") and the retrieved
+// sources only report other months (e.g. January/February columns), preventing hallucinated rows.
+export function coversMonths(question: string, texts: string[]) {
+  const monthNames = 'january|february|march|april|may|june|july|august|september|october|november|december';
+  const asked = [...plain(question).matchAll(new RegExp(`\\b(${monthNames})\\s+(?:(?:19|20)\\d{2})\\b`, 'g'))].map(m => m[1]);
+  if (!asked.length) return true;
+  const corpus = texts.map(plain);
+  const mentionsAnyMonth = corpus.some(t => new RegExp(`\\b(?:${monthNames})\\b`).test(t));
+  if (!mentionsAnyMonth) return true;
+  return asked.every(month => corpus.some(t => new RegExp(`\\b${month}\\b`).test(t)));
 }
 
 export function explicitPair(question: string) {

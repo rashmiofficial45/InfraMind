@@ -4,17 +4,21 @@ import { Router } from 'express';
 import type { Response } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import type { DocumentRecord, Role, Visibility } from '../shared/contracts.js';
+import type { DocumentProgressRecord, DocumentRecord, DocumentStatus, IngestionAccepted, Role, Visibility } from '../shared/contracts.js';
 import { account, allow, authenticate, throttle } from './auth.js';
 import { HttpError, objectId, parse } from './config.js';
 import { currentIndexVersion, fileSource, prepareIndex, sourceDigest, textSource } from './document-index.js';
 import type { DocumentSource, IndexPlan } from './document-index.js';
+import { ACTIVE_STATUSES, buildIngestionJobId, casTransition } from './ingestion-cas.js';
+import type { IngestionQueueProducer } from './ingestion-queue.js';
+import { cancelDocumentInSpace, checkSpaceQuotaBeforeAccept } from './ingestion-worker.js';
 import { Chunk as TeamChunk, Document as TeamDocument, Space, SpaceChunk, SpaceFile } from './models.js';
 import { requireSpace } from './spaces.js';
 import { recordOperation } from './observability.js';
 import type { Ollama } from './ollama.js';
 import { pdfOcrEnabled } from './pdf-ocr.js';
-import { logEvent } from './request-context.js';
+import { squaredNorm } from './rag.js';
+import { currentRequestId, logEvent } from './request-context.js';
 import { runbooks } from './samples.js';
 
 export function visibleDocuments(role: Role) {
@@ -32,7 +36,8 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 3, fieldSize: 2_000_000, parts: 5 },
 });
 
-const recordFields = 'title parts createdAt embeddingModel visibility sourceKind sampleKey indexVersion reindex reindexFailed pages ocrPages ocrEnabled unindexedPages';
+const recordFields = 'title parts createdAt embeddingModel visibility sourceKind sampleKey indexVersion reindex reindexFailed pages ocrPages ocrEnabled unindexedPages status jobId generation processingVersion';
+const progressFields = 'title status parts indexedParts indexedPage pages unindexedPages jobId generation processingVersion attempt maxAttempts enqueueState reindex lastErrorCode lastErrorMessage queuedAt startedAt finishedAt stageTimings';
 type StoredDocument = InstanceType<typeof TeamDocument>;
 interface IndexTiming {
   stage: 'queue' | 'parsing' | 'embedding' | 'persistence' | 'completed';
@@ -47,6 +52,8 @@ function bundledSource(sampleKey?: string | null) {
   return runbooks.find(sample => sample.key === sampleKey);
 }
 
+// Enabling OCR only benefits older indexes that skipped pages. Fully readable PDFs need no rebuild
+// for this setting alone.
 function shouldReindex(doc: Pick<StoredDocument, 'indexVersion' | 'embeddingModel' | 'ocrEnabled' | 'unindexedPages'>, embeddingModel: string) {
   return doc.indexVersion !== currentIndexVersion || doc.embeddingModel !== embeddingModel ||
     (Boolean(doc.unindexedPages?.length) && !doc.ocrEnabled && pdfOcrEnabled());
@@ -54,9 +61,12 @@ function shouldReindex(doc: Pick<StoredDocument, 'indexVersion' | 'embeddingMode
 
 function documentRecord(doc: Pick<StoredDocument,
   '_id' | 'title' | 'parts' | 'createdAt' | 'embeddingModel' | 'visibility' | 'sourceKind' | 'sampleKey' |
-  'indexVersion' | 'reindex' | 'reindexFailed' | 'pages' | 'ocrPages' | 'ocrEnabled' | 'unindexedPages'>,
+  'indexVersion' | 'reindex' | 'reindexFailed' | 'pages' | 'ocrPages' | 'ocrEnabled' | 'unindexedPages' |
+  'status' | 'jobId' | 'generation' | 'processingVersion'>,
   embeddingModel: string,
 ): DocumentRecord {
+  // Legacy records may have searchable chunks but no original bytes. Bundled samples can recover
+  // the original text by key.
   const sourceAvailable = Boolean(doc.sourceKind || bundledSource(doc.sampleKey));
   return {
     _id: doc._id.toString(),
@@ -69,7 +79,38 @@ function documentRecord(doc: Pick<StoredDocument,
     indexState: doc.reindex ? 'reindexing' : doc.reindexFailed ? 'failed' :
       shouldReindex(doc, embeddingModel) ? (sourceAvailable ? 'outdated' : 'unavailable') : 'current',
     ...(doc.reindex ? { indexProgress: { completed: doc.reindex.completed, total: doc.reindex.total } } : {}),
+    ...(doc.status ? { status: doc.status as DocumentStatus } : {}),
+    ...(doc.jobId ? { jobId: doc.jobId } : {}),
+    ...(doc.generation != null ? { generation: doc.generation } : {}),
+    ...(doc.processingVersion != null ? { processingVersion: doc.processingVersion } : {}),
     ...(doc.pages != null ? { pages: doc.pages, ocrPages: doc.ocrPages ?? 0, unindexedPages: doc.unindexedPages ?? [] } : {}),
+  };
+}
+
+function progressRecord(doc: Record<string, unknown>): DocumentProgressRecord {
+  const iso = (v: unknown) => v instanceof Date ? v.toISOString() : typeof v === 'string' ? v : undefined;
+  return {
+    _id: String(doc._id),
+    title: String(doc.title ?? ''),
+    status: doc.status as DocumentStatus,
+    parts: Number(doc.parts ?? 0),
+    ...(doc.indexedParts != null ? { indexedParts: Number(doc.indexedParts) } : {}),
+    ...(doc.indexedPage != null ? { indexedPage: Number(doc.indexedPage) } : {}),
+    ...(doc.pages != null ? { pages: Number(doc.pages) } : {}),
+    ...(Array.isArray(doc.unindexedPages) ? { unindexedPages: doc.unindexedPages as number[] } : {}),
+    ...(typeof doc.jobId === 'string' ? { jobId: doc.jobId } : {}),
+    ...(typeof doc.generation === 'number' ? { generation: doc.generation } : {}),
+    ...(typeof doc.processingVersion === 'number' ? { processingVersion: doc.processingVersion } : {}),
+    ...(typeof doc.attempt === 'number' ? { attempt: doc.attempt } : {}),
+    ...(typeof doc.maxAttempts === 'number' ? { maxAttempts: doc.maxAttempts } : {}),
+    ...(doc.enqueueState ? { enqueueState: doc.enqueueState as DocumentProgressRecord['enqueueState'] } : {}),
+    ...(doc.reindex ? { reindexing: true } : {}),
+    ...(typeof doc.lastErrorCode === 'string' ? { lastErrorCode: doc.lastErrorCode } : {}),
+    ...(typeof doc.lastErrorMessage === 'string' ? { lastErrorMessage: doc.lastErrorMessage } : {}),
+    ...(iso(doc.queuedAt) ? { queuedAt: iso(doc.queuedAt) } : {}),
+    ...(iso(doc.startedAt) ? { startedAt: iso(doc.startedAt) } : {}),
+    ...(iso(doc.finishedAt) ? { finishedAt: iso(doc.finishedAt) } : {}),
+    ...(doc.stageTimings ? { stageTimings: doc.stageTimings as DocumentProgressRecord['stageTimings'] } : {}),
   };
 }
 
@@ -79,6 +120,7 @@ async function useRequestSignal<T>(response: Response, work: (signal: AbortSigna
     if (!response.writableEnded) cancellation.abort(new HttpError(499, 'The client disconnected.'));
   };
   response.on('close', close);
+  // The client may have disconnected before the close listener was installed.
   if (response.destroyed) close();
   try { return await work(cancellation.signal); }
   finally { response.off('close', close); }
@@ -112,7 +154,10 @@ async function parseSource(source: DocumentSource, signal: AbortSignal, timing: 
   } finally { timing.parsingMs = (timing.parsingMs ?? 0) + performance.now() - started; }
 }
 
-export async function reconcileDocuments() {
+export async function reconcileDocuments(queueEnabled = false) {
+  // When BullMQ durable workers own ingestion, the API process MUST NOT delete in-flight
+  // documents on restart; worker reconciliation handles stalled/outbox recovery safely.
+  if (queueEnabled) return;
   await reconcile(TeamDocument, TeamChunk);
   await reconcile(SpaceFile, SpaceChunk);
 }
@@ -136,7 +181,7 @@ async function reconcile(Document: typeof TeamDocument, Chunk: typeof TeamChunk)
   }
 }
 
-export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = false) {
+export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = false, queue?: IngestionQueueProducer) {
   const router = Router({ mergeParams: true });
   const Document = personal ? SpaceFile : TeamDocument;
   const Chunk = personal ? SpaceChunk : TeamChunk;
@@ -153,6 +198,8 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
   }
 
   async function checkCapacity(spaceId: string, parts: number, replacing?: string) {
+    // Paused uploads reserve their space for resumption. Exclude the previous copy on replacement
+    // so the same file only counts once.
     const [usage] = await SpaceFile.aggregate<{parts:number}>([
       {$match: {spaceId:new Types.ObjectId(spaceId), status:{$in:['ready','paused']},
         ...(replacing && {_id:{$ne:new Types.ObjectId(replacing)}})}},
@@ -170,7 +217,13 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       const batch = plan.chunks.slice(offset, offset + 8);
       timing.stage = 'embedding';
       const started = performance.now();
-      const vectors = await ai.embed(batch.map(chunk => chunk.section && !chunk.text.startsWith('#') ? chunk.section + '\n' + chunk.text : chunk.text), signal).finally(() => {
+      // Give the embedding model the heading for context. Persist the original passage unchanged
+      // so quote offsets still match the extracted text.
+      const vectors = await ai.embed(
+        batch.map(chunk => chunk.section && !chunk.text.startsWith('#') ? chunk.section + '\n' + chunk.text : chunk.text),
+        signal,
+        'background',
+      ).finally(() => {
         timing.embeddingMs = (timing.embeddingMs ?? 0) + performance.now() - started;
       });
       dimensions ??= vectors[0]?.length;
@@ -182,8 +235,10 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       timing.stage = 'persistence';
       await Chunk.insertMany(batch.map((chunk, index) => ({
         ...chunk, documentId: doc._id, title: doc.title, revision, part: offset + index + 1,
-        embedding: vectors[index], embeddingModel,
+        embedding: vectors[index], embeddingNorm: squaredNorm(vectors[index]), embeddingModel,
       })));
+      // A resume offset must describe stored chunks. Advancing before insertMany succeeds would
+      // leave a gap after a failed write.
       await advance?.(offset + batch.length);
     }
   }
@@ -204,14 +259,18 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
 
     const paused = spaceId ? await SpaceFile.findOne({spaceId,sourceDigest:digest,status:'paused'}).lean() : null;
     if (spaceId) {
-      // The single inference queue serializes capacity checks with writes and deletion.
+      // Uploads share the file slot. Deletion and reindex also take it, keeping
+      // owner-wide quota checks serialized with every file write.
       const space = await Space.findById(spaceId).select('ownerId').lean();
       if (!space) throw new HttpError(404, 'Space not found.');
+      // Storage is charged per owner across spaces, while the passage limit applies to each space
+      // separately.
       const ids = await Space.distinct('_id', { ownerId: space.ownerId });
       const [used] = await SpaceFile.aggregate([
         { $match: { spaceId: { $in: ids } } },
         { $group: { _id: null, bytes: { $sum: { $binarySize: '$sourceBytes' } } } },
       ]);
+      // A paused upload already contributes its original bytes to the aggregate.
       if (!paused && (used?.bytes ?? 0) + source.bytes.length > 250 * 1024 * 1024) {
         throw new HttpError(413, 'Your spaces have a combined 250 MB file limit. Remove a file to make room.');
       }
@@ -225,6 +284,8 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
     if(paused){
       if(!paused.pendingRevision || paused.indexVersion!==currentIndexVersion || paused.embeddingModel!==embeddingModel || paused.parts!==plan.chunks.length)
         throw new HttpError(409,'The index format changed. Discard the paused upload before retrying.');
+      // Matching file bytes and passage counts do not guarantee identical boundaries. Verify the
+      // saved prefix against the fresh parse before reusing its vectors.
       const saved = SpaceChunk.find({documentId:paused._id,revision}).sort({part:1}).select('part page section text embedding embeddingModel').lean().cursor({batchSize:8});
       for await(const chunk of saved){
         signal.throwIfAborted();
@@ -237,6 +298,8 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
         resume++;
       }
       if(resume!==paused.indexedParts) throw new HttpError(409,'Incomplete checkpoint. Discard this upload before retrying.');
+      // A crash after a batch insert can leave rows beyond the checkpoint. Drop those rows
+      // before replaying the batch to avoid duplicate passage numbers.
       await SpaceChunk.deleteMany({documentId:paused._id,revision,part:{$gt:resume}});
     }
     timing.stage = 'persistence';
@@ -270,19 +333,326 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
     }
   }
 
-  const writes = throttle(20, 'Document request limit reached. Try again in a minute.');
+  const writes = throttle(20, 'Document request limit reached. Try again in a minute.', 60_000, 'doc_writes', 10);
   router.get('/', async (req, res) => {
     const documents = await Document.find({ status: 'ready', ...(personal ? { spaceId: res.locals.spaceId } : visibleDocuments(account(req).role)) })
       .select(recordFields).sort({ createdAt: -1 });
     res.json(documents.map(doc => documentRecord(doc, embeddingModel)));
   });
 
-  if(personal) router.get('/progress', async (_req,res)=>{
-    const jobs=await Document.find({spaceId:res.locals.spaceId,status:{$in:['indexing','paused']}}).select('title parts indexedParts indexedPage pages status unindexedPages').lean();
-    res.json(jobs);
+  if (personal) router.get('/progress', async (_req, res) => {
+    const statuses: DocumentStatus[] = ['uploaded', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'retrying', 'failed', 'cancelled', 'paused'];
+    const jobs = await Document.find({
+      spaceId: res.locals.spaceId,
+      $or: [{ status: { $in: statuses } }, { status: 'ready', 'reindex.revision': { $exists: true } }],
+    }).select(progressFields).sort({ updatedAt: -1 }).limit(50).lean();
+    res.json(jobs.map(job => progressRecord(job as unknown as Record<string, unknown>)));
+  });
+
+  if (!personal) router.get('/progress', async (req, res) => {
+    const statuses: DocumentStatus[] = ['uploaded', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'retrying', 'failed', 'cancelled', 'paused'];
+    const jobs = await Document.find({
+      ...visibleDocuments(account(req).role),
+      $or: [{ status: { $in: statuses } }, { status: 'ready', 'reindex.revision': { $exists: true } }],
+    }).select(progressFields).sort({ updatedAt: -1 }).limit(50).lean();
+    res.json(jobs.map(job => progressRecord(job as unknown as Record<string, unknown>)));
+  });
+
+  router.get('/:id/status', async (req, res) => {
+    const id = parse(objectId, req.params.id);
+    const filter = { _id: id, ...(personal ? { spaceId: res.locals.spaceId } : visibleDocuments(account(req).role)) };
+    const doc = await Document.findOne(filter).select(progressFields + ' activeRevision reindex reindexFailed createdAt').lean();
+    if (!doc) throw new HttpError(404, 'Document not found.');
+    const jobState = queue && doc.jobId ? await queue.getJobState(doc.jobId) : undefined;
+    res.json({
+      ...progressRecord(doc as unknown as Record<string, unknown>),
+      hasActiveIndex: Boolean(doc.activeRevision),
+      ...(doc.reindex ? { reindex: doc.reindex } : {}),
+      ...(jobState ? { queueJob: jobState } : {}),
+    });
+  });
+
+  router.post('/:id/retry', canWrite, writes, async (req, res) => {
+    if (!queue) throw new HttpError(409, 'Asynchronous queue is not enabled on this server.');
+    const id = parse(objectId, req.params.id);
+    const viewer = await authenticate(req);
+    const filter = { _id: id, ...await scope(res, viewer) };
+    const current = await Document.findOne(filter).select('title status generation processingVersion spaceId').lean();
+    if (!current) throw new HttpError(404, 'Document not found.');
+    if (!['failed', 'cancelled', 'paused'].includes(current.status)) {
+      throw new HttpError(409, 'Only failed, cancelled, or paused uploads can be retried.');
+    }
+    const nextGeneration = (current.generation ?? 1) + 1;
+    const jobId = buildIngestionJobId(id, nextGeneration, 'ingest');
+    const updated = await casTransition({
+      Model: Document,
+      documentId: id,
+      generation: current.generation ?? 1,
+      expectedVersion: current.processingVersion ?? 0,
+      allowedFrom: ['failed', 'cancelled', 'paused'],
+      nextStatus: 'uploaded',
+      set: {
+        generation: nextGeneration,
+        jobId,
+        correlationId: currentRequestId(),
+        enqueueState: 'pending',
+        enqueueAttempts: 0,
+        nextEnqueueAt: new Date(),
+        attempt: 0,
+        maxAttempts: queue.maxAttempts,
+      },
+      // Only a paused upload resumes its staged passages. Otherwise start a fresh revision, because
+      // the stopped run may still be removing the old one.
+      unset: { ...(current.status === 'paused' ? {} : { pendingRevision: 1 as const }), lastErrorCode: 1, lastErrorMessage: 1, finishedAt: 1, startedAt: 1, workerId: 1, outboxLastError: 1 },
+    });
+    let enqueueState: 'pending' | 'enqueued' = 'pending';
+    let finalStatus: DocumentStatus = 'uploaded';
+    try {
+      await queue.enqueue({
+        target: personal ? 'space' : 'team',
+        documentId: id,
+        ...(personal ? { spaceId: String(res.locals.spaceId) } : {}),
+        generation: nextGeneration,
+        correlationId: currentRequestId(),
+        mode: 'ingest',
+      });
+      await casTransition({
+        Model: Document,
+        documentId: id,
+        generation: nextGeneration,
+        expectedVersion: updated.processingVersion ?? 0,
+        allowedFrom: ['uploaded'],
+        nextStatus: 'queued',
+        set: { enqueueState: 'enqueued', queuedAt: new Date() },
+        unset: { nextEnqueueAt: 1 },
+      });
+      enqueueState = 'enqueued';
+      finalStatus = 'queued';
+    } catch {
+      logEvent('warn', 'ingestion_retry_outbox_pending', { documentId: id, generation: nextGeneration });
+    }
+    const payload: IngestionAccepted = {
+      documentId: id, jobId, generation: nextGeneration, status: finalStatus, enqueueState, title: current.title,
+    };
+    res.status(202).json(payload);
+  });
+
+  router.post('/:id/cancel', canWrite, writes, async (req, res) => {
+    const id = parse(objectId, req.params.id);
+    const viewer = await authenticate(req);
+    const filter = { _id: id, ...await scope(res, viewer) };
+    const current = await Document.findOne(filter).select('status generation processingVersion').lean();
+    if (!current) throw new HttpError(404, 'Document not found.');
+    if (!ACTIVE_STATUSES.includes(current.status as DocumentStatus)) {
+      throw new HttpError(409, 'This document is not currently processing.');
+    }
+    const cancelled = await cancelDocumentInSpace(
+      Document, Chunk, id, current.generation ?? 1, current.processingVersion ?? 0, queue,
+    );
+    res.json({
+      documentId: id,
+      status: cancelled.status,
+      generation: cancelled.generation ?? 1,
+      processingVersion: cancelled.processingVersion ?? 0,
+    });
   });
 
   router.post('/', canWrite, writes, upload.single('file'), async (req, res) => {
+    // Asynchronous durable BullMQ ingestion path (HTTP 202 + deterministic jobId + MongoDB outbox).
+    const wantsLegacySync = req.get('accept') === 'application/x-ndjson' && req.query.sync === '1';
+    if (queue && !wantsLegacySync) {
+      const { title, text, visibility } = parse(docInput, req.body ?? {});
+      if (visibility === 'admin' && (personal || account(req).role !== 'admin')) {
+        throw new HttpError(403, 'Administrator access is required.');
+      }
+      if (req.file && text?.trim()) throw new HttpError(400, 'Choose a file or paste text before indexing. Both inputs are filled.');
+      if (!req.file && !text?.trim()) throw new HttpError(400, 'Upload a file or paste text.');
+      const source = req.file ? fileSource(req.file) : textSource(text!);
+      const label = title || req.file?.originalname.trim().slice(0, 160) || 'Untitled runbook';
+      const digest = sourceDigest(source);
+      const viewer = await authenticate(req);
+      await scope(res, viewer);
+      if (visibility === 'admin' && viewer.role !== 'admin') {
+        throw new HttpError(403, 'Your account does not have access to this action.');
+      }
+
+      // Check existing document by digest (duplicate upload prevention!).
+      const existing = await Document.findOne({
+        sourceDigest: digest,
+        ...(personal ? { spaceId: res.locals.spaceId } : { visibility }),
+      }).select(recordFields + ' enqueueState').lean();
+      if (existing) {
+        if (existing.status === 'ready') {
+          res.status(200).json({ ...documentRecord(existing as unknown as StoredDocument, embeddingModel), alreadyIndexed: true });
+          return;
+        }
+        if (ACTIVE_STATUSES.includes(existing.status as DocumentStatus)) {
+          const accepted: IngestionAccepted = {
+            documentId: String(existing._id),
+            jobId: existing.jobId ?? buildIngestionJobId(String(existing._id), existing.generation ?? 1, 'ingest'),
+            generation: existing.generation ?? 1,
+            status: existing.status as DocumentStatus,
+            enqueueState: (existing.enqueueState as 'pending' | 'enqueued') ?? 'enqueued',
+            duplicate: true,
+            title: existing.title,
+          };
+          res.status(202).json(accepted);
+          return;
+        }
+        // Failed/cancelled/paused upload with identical digest: atomically bump generation & re-enqueue!
+        const nextGen = (existing.generation ?? 1) + 1;
+        const jobId = buildIngestionJobId(String(existing._id), nextGen, 'ingest');
+        const updated = await casTransition({
+          Model: Document,
+          documentId: String(existing._id),
+          generation: existing.generation ?? 1,
+          expectedVersion: existing.processingVersion ?? 0,
+          allowedFrom: ['failed', 'cancelled', 'paused'],
+          nextStatus: 'uploaded',
+          set: {
+            title: label,
+            generation: nextGen,
+            jobId,
+            correlationId: currentRequestId(),
+            enqueueState: 'pending',
+            enqueueAttempts: 0,
+            nextEnqueueAt: new Date(),
+            attempt: 0,
+            maxAttempts: queue.maxAttempts,
+          },
+          unset: { ...(existing.status === 'paused' ? {} : { pendingRevision: 1 as const }), lastErrorCode: 1, lastErrorMessage: 1, finishedAt: 1, startedAt: 1, workerId: 1, outboxLastError: 1 },
+        });
+        let enqueueState: 'pending' | 'enqueued' = 'pending';
+        let finalStatus: DocumentStatus = 'uploaded';
+        try {
+          await queue.enqueue({
+            target: personal ? 'space' : 'team',
+            documentId: String(existing._id),
+            ...(personal ? { spaceId: String(res.locals.spaceId) } : {}),
+            generation: nextGen,
+            correlationId: currentRequestId(),
+            mode: 'ingest',
+          });
+          await casTransition({
+            Model: Document,
+            documentId: String(existing._id),
+            generation: nextGen,
+            expectedVersion: updated.processingVersion ?? 0,
+            allowedFrom: ['uploaded'],
+            nextStatus: 'queued',
+            set: { enqueueState: 'enqueued', queuedAt: new Date() },
+            unset: { nextEnqueueAt: 1 },
+          });
+          enqueueState = 'enqueued';
+          finalStatus = 'queued';
+        } catch {
+          logEvent('warn', 'ingestion_outbox_pending', { documentId: String(existing._id), generation: nextGen });
+        }
+        const accepted: IngestionAccepted = {
+          documentId: String(existing._id), jobId, generation: nextGen, status: finalStatus, enqueueState, duplicate: true, title: label,
+        };
+        res.status(202).json(accepted);
+        return;
+      }
+
+      if (personal) await checkSpaceQuotaBeforeAccept(String(res.locals.spaceId), source.bytes.length);
+
+      // Step 1: Durably persist upload bytes + outbox metadata in MongoDB FIRST.
+      const docId = new Types.ObjectId();
+      const generation = 1;
+      const jobId = buildIngestionJobId(docId.toString(), generation, 'ingest');
+      let created;
+      try {
+        created = await Document.create({
+          _id: docId,
+          title: label,
+          spaceId: personal ? res.locals.spaceId : undefined,
+          parts: 0,
+          status: 'uploaded',
+          embeddingModel,
+          visibility,
+          sourceKind: source.kind,
+          sourceBytes: source.bytes,
+          sourceDigest: digest,
+          indexVersion: currentIndexVersion,
+          generation,
+          processingVersion: 1,
+          jobId,
+          correlationId: currentRequestId(),
+          enqueueState: 'pending',
+          enqueueAttempts: 0,
+          nextEnqueueAt: new Date(),
+          attempt: 0,
+          maxAttempts: queue.maxAttempts,
+        });
+      } catch (err) {
+        // Concurrent identical upload lost the unique-index race: return the winning job idempotently!
+        if ((err as { code?: number })?.code === 11000) {
+          const winner = await Document.findOne({
+            sourceDigest: digest,
+            ...(personal ? { spaceId: res.locals.spaceId } : { visibility }),
+          }).select(recordFields + ' enqueueState').lean();
+          if (winner) {
+            if (winner.status === 'ready') {
+              res.status(200).json({ ...documentRecord(winner as unknown as StoredDocument, embeddingModel), alreadyIndexed: true });
+              return;
+            }
+            const accepted: IngestionAccepted = {
+              documentId: String(winner._id),
+              jobId: winner.jobId ?? buildIngestionJobId(String(winner._id), winner.generation ?? 1, 'ingest'),
+              generation: winner.generation ?? 1,
+              status: winner.status as DocumentStatus,
+              enqueueState: (winner.enqueueState as 'pending' | 'enqueued') ?? 'enqueued',
+              duplicate: true,
+              title: winner.title,
+            };
+            res.status(202).json(accepted);
+            return;
+          }
+        }
+        throw err;
+      }
+
+      // Step 2: Best-effort immediate BullMQ enqueue; on Redis outage, outbox reconciliation picks it up cleanly!
+      let enqueueState: 'pending' | 'enqueued' = 'pending';
+      let finalStatus: DocumentStatus = 'uploaded';
+      try {
+        await queue.enqueue({
+          target: personal ? 'space' : 'team',
+          documentId: docId.toString(),
+          ...(personal ? { spaceId: String(res.locals.spaceId) } : {}),
+          generation,
+          correlationId: currentRequestId(),
+          mode: 'ingest',
+        });
+        await casTransition({
+          Model: Document,
+          documentId: docId.toString(),
+          generation,
+          expectedVersion: 1,
+          allowedFrom: ['uploaded'],
+          nextStatus: 'queued',
+          set: { enqueueState: 'enqueued', queuedAt: new Date() },
+          unset: { nextEnqueueAt: 1 },
+        }).catch(() => undefined);
+        enqueueState = 'enqueued';
+        finalStatus = 'queued';
+      } catch {
+        logEvent('warn', 'ingestion_outbox_pending', { documentId: docId.toString(), generation });
+      }
+      const accepted: IngestionAccepted = {
+        documentId: created._id.toString(),
+        jobId,
+        generation,
+        status: finalStatus,
+        enqueueState,
+        duplicate: false,
+        title: label,
+      };
+      res.status(202).json(accepted);
+      return;
+    }
+
     // Send headers only after validation, queue admission and authorization.
     // A progress frame never acknowledges publication. Only "done" does.
     const stream = personal && req.get('accept') === 'application/x-ndjson';
@@ -318,7 +688,7 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
           const upload = await ingest(label, source, visibility, signal, timing, undefined, res.locals.spaceId, progress);
           timing.unchanged = !upload.created;
           return upload;
-        }, signal);
+        }, signal, personal ? 'files' : 'both');
       });
       const record = { ...result.record, alreadyIndexed: !result.created };
       if (stream) {
@@ -354,6 +724,57 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
 
   router.post('/:id/reindex', canWrite, writes, async (req, res) => {
     const id = parse(objectId, req.params.id);
+    if (queue) {
+      const viewer = await authenticate(req);
+      const filter = { _id: id, status: 'ready' as const, ...await scope(res, viewer) };
+      const current = await Document.findOne(filter).select('title activeRevision reindex sourceKind sampleKey embeddingModel indexVersion unindexedPages ocrEnabled generation processingVersion').lean();
+      if (!current) throw new HttpError(404, 'Document not found.');
+      if (current.reindex) throw new HttpError(409, 'Re-indexing is already in progress for this document.');
+      if (!current.sourceKind && !bundledSource(current.sampleKey)) {
+        throw new HttpError(409, 'The original file is unavailable. Upload the original document again to update its index.');
+      }
+      const revision = randomUUID();
+      const nextGen = (current.generation ?? 1) + 1;
+      const jobId = buildIngestionJobId(id, nextGen, 'reindex');
+      const acquired = await Document.updateOne(
+        { ...filter, activeRevision: current.activeRevision ?? null, reindex: null },
+        {
+          $set: {
+            reindex: { revision, total: 0, completed: 0 },
+            generation: nextGen,
+            jobId,
+            correlationId: currentRequestId(),
+            enqueueState: 'pending',
+            enqueueAttempts: 0,
+            nextEnqueueAt: new Date(),
+            attempt: 0,
+            maxAttempts: queue.maxAttempts,
+          },
+          $unset: { reindexFailed: 1 },
+          $inc: { processingVersion: 1 },
+        },
+      );
+      if (!acquired.modifiedCount) throw new HttpError(409, 'The document changed before re-indexing. Refresh and retry.');
+      let enqueueState: 'pending' | 'enqueued' = 'pending';
+      try {
+        await queue.enqueue({
+          target: personal ? 'space' : 'team',
+          documentId: id,
+          ...(personal ? { spaceId: String(res.locals.spaceId) } : {}),
+          generation: nextGen,
+          correlationId: currentRequestId(),
+          mode: 'reindex',
+        });
+        await Document.updateOne({ _id: id, generation: nextGen }, { $set: { enqueueState: 'enqueued', queuedAt: new Date() }, $unset: { nextEnqueueAt: 1 } });
+        enqueueState = 'enqueued';
+      } catch {
+        logEvent('warn', 'ingestion_reindex_outbox_pending', { documentId: id, generation: nextGen });
+      }
+      res.status(202).json({
+        documentId: id, jobId, generation: nextGen, status: 'ready', reindex: true, enqueueState, title: current.title,
+      });
+      return;
+    }
     const queued = performance.now();
     const record = await measureIndex(res, 'reindex', (signal, timing) => ai.exclusive(async () => {
       timing.queueMs = performance.now() - queued;
@@ -373,6 +794,8 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
       if (!source) throw new HttpError(409, 'The original file is unavailable. Upload the original document again to update its index.');
       signal.throwIfAborted();
       const revision = randomUUID();
+      // Claim the revision we inspected. An intervening publish or another active rebuild makes
+      // this job stale before it spends any embedding work.
       const acquired = await Document.updateOne({
         ...filter, activeRevision: current.activeRevision ?? null, reindex: null,
       }, { $set: { reindex: { revision, total: 0, completed: 0 } }, $unset: { reindexFailed: 1 } });
@@ -390,6 +813,9 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
           if (!progress.matchedCount) throw new HttpError(409, 'The indexing job was superseded.');
         });
         signal.throwIfAborted();
+        // Readers follow activeRevision. Switch that pointer and its passage count together only
+        // after the last batch is stored, so searches can keep using the old index throughout the
+        // rebuild.
         const swapped = await Document.findOneAndUpdate(staged, {
           $set: publishedFields(plan, revision),
           $unset: { reindex: 1, reindexFailed: 1 },
@@ -413,6 +839,24 @@ export function knowledgeRoutes(ai: Ollama, embeddingModel: string, personal = f
 
   router.delete('/:id', canWrite, writes, async (req, res) => {
     const id = parse(objectId, req.params.id);
+    if (queue) {
+      const viewer = await authenticate(req);
+      const allowedStatuses: DocumentStatus[] = personal
+        ? ['ready', 'paused', 'uploaded', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'retrying', 'failed', 'cancelled']
+        : ['ready', 'uploaded', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'retrying', 'failed', 'cancelled'];
+      const filter = { _id: id, status: { $in: allowedStatuses }, ...await scope(res, viewer) };
+      const doc = await Document.findOneAndUpdate(
+        filter,
+        { $set: { status: 'deleting', enqueueState: 'not_needed' }, $unset: { workerId: 1, nextEnqueueAt: 1 }, $inc: { processingVersion: 1 } },
+        { returnDocument: 'before' },
+      ).select('jobId generation').lean();
+      if (!doc) throw new HttpError(404, 'Document not found.');
+      if (doc.jobId) await queue.removeJob(doc.jobId).catch(() => false);
+      await Chunk.deleteMany({ documentId: doc._id });
+      await Document.deleteOne({ _id: doc._id, status: 'deleting' });
+      res.sendStatus(204);
+      return;
+    }
     await useRequestSignal(res, signal => ai.exclusive(async () => {
       const viewer = await authenticate(req);
       const filter = { _id: id, status: personal ? {$in:['ready','paused'] as ('ready'|'paused')[]} : 'ready' as const, ...await scope(res, viewer) };

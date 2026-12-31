@@ -25,6 +25,8 @@ export function disagreement(question:string, lines:Candidate[]) {
   }
   const owner = /^who owns (.+)$/.exec(q);
   const field = /^what is (?:the )?(.+?) (budget|quota|timeout|limit|port|owner|retry budget|retry limit|retention|capacity|version)$/.exec(q);
+  // Strip qualifiers to match the underlying subject, but keep them on each fact for scope checks.
+  // Production and staging can legitimately have different limits.
   const subject = (owner?.[1] ?? field?.[1] ?? '').replace(qualifiers,'').replace(/\s+/g,' ').trim();
   if (!/^[a-z][\w-]*(?: [\w-]+){0,3}$/.test(subject) || /\b(?:or|and|both|its|it)\b/.test(subject)) return;
   const property = owner ? 'owner' : field![2];

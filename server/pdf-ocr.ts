@@ -47,10 +47,12 @@ export function pdfOcr(bytes: Uint8Array): PdfOcr | undefined {
   let attempted = 0;
   let deadline = 0;
   return async (page, signal) => {
-    if (!Number.isSafeInteger(page) || page < 1 || page > 250 || attempted >= maximumPages) {
+    if (!Number.isSafeInteger(page) || page < 1 || page > 750 || attempted >= maximumPages) {
       throw new Error('The document OCR page budget was exceeded.');
     }
     signal?.throwIfAborted();
+    // Count failures against the page budget too. Start the shared deadline on the first OCR
+    // attempt so a long native-text preamble does not consume it.
     attempted++;
     deadline ||= performance.now() + documentMs;
     const remaining = Math.round(deadline - performance.now());

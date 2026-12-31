@@ -1,3 +1,4 @@
+// The server validates these IDs. Change labels in styleNames to keep existing requests valid.
 export const answerStyles = [
   'auto', 'steps', 'detailed', 'direct', 'brief', 'paragraphs',
   'checklist', 'bullets', 'numbered', 'outline', 'table', 'quotes', 'sources', 'code',

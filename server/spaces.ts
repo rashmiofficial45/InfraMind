@@ -21,10 +21,13 @@ export async function withSpaceWrite<T>(id: string, run: () => Promise<T>, signa
     return await run();
   } finally {
     release();
+    // A later writer may already be waiting on this promise. Removing its entry would let the next
+    // request skip the queue.
     if (spaceWrites.get(key) === promise) spaceWrites.delete(key);
   }
 }
 
+/** Use the same 404 for missing and inaccessible spaces to avoid confirming another owner’s IDs. */
 export async function requireSpace(ownerId: string, value: unknown) {
   const id = parse(objectId, value);
   if (!await Space.exists({ _id: id, ownerId })) throw new HttpError(404, 'Space not found.');
@@ -34,14 +37,17 @@ export async function requireSpace(ownerId: string, value: unknown) {
 const input = z.strictObject({ name: z.string().trim().min(1).max(64) });
 function spaceName(body: unknown) {
   const { name } = parse(input, body);
+  // Preserve spelling for display while treating case and Unicode compatibility variants as the
+  // same name within an account.
   return { name, nameKey: name.normalize('NFKC').toLowerCase() };
 }
 
-export function spaceRoutes(ai: Ollama) {
+export function spaceRoutes(ai: Ollama, onSpaceDeleted?: (spaceId: string) => void) {
   const router = Router();
-  const writes = throttle(20, 'Too many space changes. Try again in a minute.');
+  const writes = throttle(20, 'Too many space changes. Try again in a minute.', 60_000, 'space_writes', 10);
   router.get('/', async (req, res) => {
     const spaces = await Space.find({ ownerId: account(req)._id }).sort({ createdAt: -1 }).select('name').lean();
+    // Count searchable files here. Paused jobs consume storage but have no published passages.
     const totals = await SpaceFile.aggregate([
       { $match: { spaceId: { $in: spaces.map(space => space._id) }, status: 'ready' } },
       { $group: { _id: '$spaceId', files: { $sum: 1 }, parts: { $sum: '$parts' } } },
@@ -75,10 +81,13 @@ export function spaceRoutes(ai: Ollama) {
       const ownerId = (await authenticate(req))._id;
       const spaceId = await requireSpace(ownerId, req.params.id);
       await withSpaceWrite(spaceId, async () => {
+        // Check every file state, including paused uploads that are invisible in the ready-file
+        // counts.
         if (await SpaceFile.exists({ spaceId }) || await Conversation.exists({ spaceId })) {
           throw new HttpError(409, 'Remove the files and saved chats in this space before deleting it.');
         }
         await Space.deleteOne({ _id: spaceId, ownerId });
+        onSpaceDeleted?.(spaceId);
       });
     });
     res.sendStatus(204);

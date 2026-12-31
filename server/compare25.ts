@@ -29,6 +29,8 @@ export function capabilityConflict(statements:string[], part:string) {
     const index=text.search(field);
     if (index<0) continue;
     const before=text.slice(0,index);
+    // The end of “does not support” also matches the affirmative verb pattern. Check negation
+    // first so a negative statement cannot count as support.
     if (negative.test(before)) readings.add(false);
     else if (affirmative.test(before)) readings.add(true);
   }
@@ -52,6 +54,8 @@ export function measurementConflict(part:string, statements:string[]) {
     if (time!==duration) continue;
     if (time && !/\b(?:latency|delays?|access time|response time|seek time)\b/i.test(text)) continue;
     const initial=unit.toLowerCase()[0];
+    // Compare durations in nanoseconds and rates in bits per second. Preserve the case of B when
+    // converting byte rates, even though prefix matching ignores case.
     const multiplier=time ? (unit.toLowerCase().startsWith('micro') ? 1e3 : scale[initial]) :
       (prefix[initial] ?? 1) * (/B(?:ps|\/s)$/.test(unit) ? 8 : 1);
     readings.add(Number(value)*multiplier);

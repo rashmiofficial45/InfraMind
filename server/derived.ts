@@ -84,6 +84,8 @@ export function derivedAnswer(question:string,sources:Evidence[],presentation:Pr
   if (!plan) return;
   if (plan.op==='shortfall' && /\band\b/.test(q) && !/\b(?:inconsistent|competing|contradictory)\b/.test(q)) return;
   const [a,b]=plan.pair;
+  // A third reading for either field makes the operand choice ambiguous. Retrieval order alone
+  // cannot decide which measurement applies.
   if (facts.some(f=>f!==a && f!==b && (f.field===a.field || f.field===b.field))) return;
   const outputUnit=plan.unit && question.split(/[^a-z]+/i).find(word=>word.toLowerCase()===plan.unit);
   const unit=outputUnit || (plan.op==='fit'? b.unit : a.unit);
@@ -96,6 +98,8 @@ export function derivedAnswer(question:string,sources:Evidence[],presentation:Pr
       /\b(?:observation|reading|measurement) (?:does not|cannot) (?:override|supersede|replace|prove)\b/i.test(l.text));
     if (warning) quotes.push(warning);
   }
+  // Validate the operands as quotes before adding the calculation. The citations support the input
+  // values, while the formula explains how the result was obtained.
   const result=readSelection(JSON.stringify({state:'answered',quotes}),sources,presentation.format,presentation);
   if (result.state!=='answered') return;
   const finish=(message:string,partial=false)=>({...result,text:result.text+'\n\n'+message,partial});
@@ -128,7 +132,8 @@ export function derivedAnswer(question:string,sources:Evidence[],presentation:Pr
 export function missingMeasure(question:string,answer:string) {
   const q=normalize(question.replace(/[?.!,]/g,' '));
   const body=answer.replace(/\[\d+\]/g,'');
-  if (/^(?:by )?what (?:percentage|percent)\b/.test(q) && !/\d\s*(?:%|percent)/i.test(body) ||
+  if ((/^(?:by )?what (?:percentage|percent)\b/.test(q) || /\b(?:percentage|percent) (?:change|increase|decrease|growth|drop|decline)\b/.test(q)) &&
+        !/\d\s*(?:%|percent)/i.test(body) ||
       /^(?:how many (?:more|fewer)|what is the combined number of)\b/.test(q) && !/=\s*\d/.test(body))
     return 'The evidence does not establish a verified calculation.';
   if (/\b(?:calculate|compute|how far apart|how many .* pay for|how many .* not |what fraction|percentage terms|how much .* (?:increase|decrease)|absolute drop|by how many|altogether)\b/.test(q) &&
@@ -146,10 +151,37 @@ export function missingMeasure(question:string,answer:string) {
   }
 }
 
+// "North revenue" names the row "North" only if the passage itself says the table holds revenue.
+function rowMatches(subject: string, label: string, table: Line, lines: Line[]) {
+  const plain = (text: string) => text.replace(/^the /, '').replace(/ (?:payment|amount|value|sales|receipts)$/, '').replace(/s$/, '');
+  if (plain(subject) === plain(label)) return true;
+  const words = subject.replace(/^the /, '').replace(/'s\b/g, '').split(' ');
+  const row = label.split(' ');
+  const measure = words.length === row.length + 1 && row.every((word, i) => word === words[i]) ? words.at(-1)
+    : words.length === row.length + 2 && /^(?:in|for|of)$/.test(words[1]) && row.every((word, i) => word === words[i + 2]) ? words[0] : undefined;
+  if (!measure || measure.length < 3) return false;
+  // The nearest prose line above the table is its caption.
+  const caption = lines.filter(line => line.source === table.source && line.line < table.line && !line.text.includes('|')).at(-1)?.text ?? '';
+  return new RegExp('\\b' + measure.replace(/[^a-z]/g, '') + '\\b', 'i').test(caption + ' ' + table.text.split('\n').filter(text => !text.trim().startsWith('|')).join(' '));
+}
+
+// "What is the percentage change in North revenue from Q1 2026 to Q2 2026?" and "by what percent did
+// North revenue change ..." ask for the same calculation. Reduce every wording to a single form.
+function percentageQuestion(question: string) {
+  const q = question.toLowerCase().trim().replace(/[?.!]+$/, '').replace(/\s+/g, ' ');
+  const noun = /^(?:what (?:is|was)|calculate|compute|show(?: me)?|give me) (?:the )?(?:percentage|percent|%) (change|increase|decrease|growth|drop|decline) (?:in|of|for) (.+?) (?:from|between) (q[1-4])(?: (\d{4}))? (?:to|and) (q[1-4]) (\d{4})$/.exec(q);
+  const verb = noun ? null : /^(?:by )?(?:what|how much) (?:(?:percentage|percent) )?did (.+?) (grow|increase|rise|decrease|drop|fall|decline|change) (?:in percentage terms |as a percentage )?(?:from|between) (q[1-4])(?: (\d{4}))? (?:to|and) (q[1-4]) (\d{4})(?: in percentage terms| as a percentage| in percent)?$/.exec(q);
+  if (verb && !/\bpercent/.test(q)) return q;
+  const [word, field, a, ayear, b, byear] = noun ? noun.slice(1) : verb ? [verb[2], verb[1], ...verb.slice(3)] : [];
+  if (!field) return q;
+  const op = /^(?:grow|growth|increase|rise)$/.test(word) ? 'increase' : word === 'change' ? 'change' : 'decrease';
+  return `what percent did ${field} ${op} from ${a} ${ayear ?? byear} to ${b} ${byear}`;
+}
+
 // A count must identify the requested unit and both operands. Return only
 // validated source excerpts, with a calculation appended after their markers.
 export function countAnswer(question: string, sources: Evidence[], presentation: Presentation) {
-  const q = question.toLowerCase().replace(/[?.!]$/, '')
+  const q = percentageQuestion(question)
     .replace(/^what fraction of (.+?)(?:,? as a percentage|\? give a percentage)?$/, 'what percentage of $1');
   if (!/^(?:(?:by )?what (?:percentage|percent)|how many|how much did|(?:what is the )?(?:combined number|total number|sum) of)\b/.test(q)) return;
   const lines = indexEvidence(sources);
@@ -276,12 +308,8 @@ export function countAnswer(question: string, sources: Evidence[], presentation:
         return finish([a.row, b.row], a.n + ' + ' + b.n + ' = ' + (a.n + b.n) + ' ' + total[1]);
     }
   }
-  const growth = q.replace(/^how much did (.+?) (grow|increase|decrease) in percentage terms from (q[1-4]) to (q[1-4]) (\d{4})$/,
-    (_,field,op,a,b,year) => 'what percent did '+field+' '+(op==='grow'?'increase':op)+' from '+a+' '+year+' to '+b+' '+year);
   const change =
-    /^(?:by )?what (?:percentage|percent) did (?:the )?(.+?) (increase|decrease|change) from (q[1-4] \d{4}) to (q[1-4] \d{4})$/.exec(
-      growth,
-    );
+    /^(?:by )?what (?:percentage|percent) did (?:the )?(.+?) (increase|decrease|change) from (q[1-4] \d{4}) to (q[1-4] \d{4})$/.exec(q);
   if (change && change[3] !== change[4]) {
     const hits = [];
     for (const row of lines) {
@@ -296,7 +324,7 @@ export function countAnswer(question: string, sources: Evidence[], presentation:
         if (
           !data[0] ||
           data.length !== cells[0].length ||
-          change[1].replace(/ (payment|amount|value|sales|receipts)$/, '').replace(/s$/, '') !== data[0].replace(/s$/, '')
+          !rowMatches(change[1], data[0], row, lines)
         )
           continue;
         const values = columns.map((i) => /^([$£€]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/.exec(data[i]));

@@ -12,3 +12,6 @@ export const demoQuestions = [
   { label: 'East owner', mode: 'private', question: 'Who owns Harbor east?' },
   { label: 'Clarification', mode: 'private', question: 'Is it broken?' },
 ] as const;
+
+// Keep request IDs stable when changing which question visitors see first.
+export const comparisonDemoIndex = 2;

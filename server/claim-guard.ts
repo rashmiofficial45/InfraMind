@@ -80,6 +80,16 @@ export function missingClaimEvidence(candidates: readonly Excerpt[], question: s
       /\b(?:and|or|both|compare|versus|why|steps|meaning)\b|[,?;]/i.test(request)) return false;
   const identity = asksForIdentity(q);
   const field = property.exec(q);
+  // A request about a field may have a qualitative answer ("fees waived").
+  // Skip model selection only if even that field or a possible value is absent.
+  if (!identity && field && /^what (?:does|did) .+ (?:say|state|mention|report) about /i.test(q) &&
+      field.index + field[0].length === q.length && !/^(?:quota|limit|amount)$/i.test(field[0])) {
+    return !candidates.some(({ text, title = '' }) => {
+      const evidence = title + ' ' + text;
+      return property.test(evidence) || money.test(evidence) || waived.test(evidence) ||
+        /\b(?:funding|allocation|allocated|spending|expenditure|allowance|paid|payment|financial)\b/i.test(evidence);
+    });
+  }
   if (!identity && (!field || !/^(?:what(?: is|'s| was)|how much|give me|show me|tell me)\b/i.test(q) ||
       /\b(?:policy|purpose|process|definition|reason|procedure|meaning|command|approver|owner)\b/i.test(q))) return false;
   const asked = terms(q);

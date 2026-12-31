@@ -13,6 +13,8 @@ export const complexDemoPassages: Passage[] = [
     kind: 'document', title: title + ' — synthetic runbook', recordId: title, passageId: title, part: 1, text,
   })),
   ...[
+    // The handbook and procedure share a document ID. Separate page IDs let the demo cite the
+    // instructions without attributing them to the ownership page.
     'Cobalt resolver handbook. Maintenance is owned by the Cobalt operations team.',
     'Open the Cobalt resolver console. Select the cache tab. Wait for 28 seconds. Confirm the cache status is healthy.',
   ].map((text, index): Passage => ({

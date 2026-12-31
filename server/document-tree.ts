@@ -1,4 +1,4 @@
-import { chunkRunbook, rank, type Passage } from './rag.js';
+import { chunkRunbook, defaultRelevance, rank, squaredNorm, validVector, type Passage } from './rag.js';
 
 export type IndexedBlock = { text: string; section?: string; page?: number };
 
@@ -39,12 +39,15 @@ export function structurePages(pages: { text: string; page?: number }[], path: s
 // Rank only eligible passages. Fuse independent orderings with small parent
 // boosts so a long file cannot win simply by having more children.
 export function hierarchy(query: string, vector: number[], passages: Passage[], k: number) {
+  const queryNorm = vector.length > 0 && validVector(vector) ? squaredNorm(vector) : undefined;
+  let tokenCache: WeakMap<object, string[]> | undefined;
+  const retryOpts = () => ({ queryNorm, tokenCache: (tokenCache ??= new WeakMap()) });
   const indexed = passages.map((p) => ({
     ...p,
     title: p.title + (p.section ? ' ' + p.section : ''),
     originalTitle: p.title,
   }));
-  let rows = rank(query, vector, indexed, indexed.length);
+  let rows = rank(query, vector, indexed, indexed.length, 'hybrid', defaultRelevance, { queryNorm });
   if (!rows.length) {
     // One bounded lexical retry. Preserve numeric and quoted conditions and
     // never relax the downstream claim checks.
@@ -55,13 +58,13 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
         indexed.some(p=>new RegExp('\\b'+verb+'r\\b','i').test(p.text)) ? verb+'r ' : original)
       .replace(/\b(please|tell|me|according|uploaded|documents|file|files|provide|find|explain)\b/gi, ' ')
       .trim();
-    if (compact && compact !== query.trim()) rows = rank(compact, vector, indexed, indexed.length);
+    if (compact && compact !== query.trim()) rows = rank(compact, vector, indexed, indexed.length, 'hybrid', defaultRelevance, retryOpts());
   }
   // One lexical hop through an explicit long form (ACRONYM). Require
   // matching initials, one unambiguous expansion and the requested attribute.
   const bridge = resolveAlias(query, rows.slice(0, 4));
   if (bridge) {
-    const linked = rank(bridge.query, [], indexed, 2, 'keyword').filter((p) => bridge.match(p.text));
+    const linked = rank(bridge.query, [], indexed, 2, 'keyword', defaultRelevance, retryOpts()).filter((p) => bridge.match(p.text));
     if (linked.length) {
       const unique = new Set(rows.map((p) => p.recordId + '|' + p.part));
       for (const p of linked) if (!unique.has(p.recordId + '|' + p.part)) rows.push(p);
@@ -71,7 +74,7 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
   if (phrase) {
     const literal = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').includes(phrase.replace(/\s+/g, ' '));
     const matches = rows.filter((p) => literal(p.text));
-    if (!matches.length) rows = rank(phrase, vector, indexed, indexed.length).filter((p) => literal(p.text));
+    if (!matches.length) rows = rank(phrase, vector, indexed, indexed.length, 'hybrid', defaultRelevance, retryOpts()).filter((p) => literal(p.text));
     else rows = matches;
   }
   const order = (score: (p: (typeof rows)[number]) => number) =>
@@ -142,7 +145,7 @@ export function hierarchy(query: string, vector: number[], passages: Passage[], 
     const targets = dates.map(([,month,year],i)=>{
       const date = new RegExp('\\b'+month+'(?: \\d{1,2},?)? '+year+'\\b','i');
       const part = query.replace(dates[1-i][0],'').replace(/\brespectively\b/i,'');
-      const matches = rank(part,vector,indexed.filter(p=>date.test(p.text)),indexed.length);
+      const matches = rank(part,vector,indexed.filter(p=>date.test(p.text)),indexed.length, 'hybrid', defaultRelevance, retryOpts());
       // Prefer a dated header with the event itself over a stray date.
       const subjects = (part.toLowerCase().match(/[a-z]{4,}/g) ?? [])
         .filter(w=>w!==month.toLowerCase() && !/^(what|when|which|from|were|that|with|compare)$/.test(w))

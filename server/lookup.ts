@@ -379,6 +379,8 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
   const plan = webPlan(call.query, options.technical);
   const mechanism = /^(?:explain )?(?:why|how)\b/i.test(call.query) && !plan.terms && !plan.focus;
   options.observe?.('Public query planning',started);
+  // The encyclopedia fallback has no freshness guarantee. Decline live-value questions before
+  // fetching a historical figure that could look current.
   if (!key && call.kind === 'web' && /\b(?:latest|right now|today|live price|current (?:price|weather|version))\b/i.test(call.query)) {
     return { answer:'This reference provider cannot verify a live value. Check a current primary source.', tool, modelUsed, metrics, requests:0 };
   }
@@ -887,7 +889,7 @@ export async function runLookup(call: PublicLookup, signal: AbortSignal, ai: Oll
           options.observe?.('Web model queue', queued);
           const start = performance.now();
           await options.progress?.();
-          const result = await ai.generate(prompt, async part => { raw += part; }, signal, 'web-lines');
+          const result = await ai.generate(prompt, async part => { raw += part; }, signal, 'web-lines', { lineCount: lines.length, maxLineId: lines.length });
           options.observe?.('Web evidence selection', start);
           return result;
         }, signal);
