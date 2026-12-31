@@ -34,6 +34,8 @@ test('PDF upload, reindex and visibility work with real Ollama', async ({ page, 
   await expect(page.getByText('An identical document is already indexed for this visibility.')).toBeVisible();
   await expect(page.getByText('Identical test copy', { exact: true })).toHaveCount(0);
 
+  // Literal retrieval makes the page assertion independent of semantic ranking while the indexing
+  // path still uses the configured embedding model.
   async function evidence() {
     const result = await page.request.post('/api/retrieve', { data: { query: 'When do appeals close after 10 calendar days?', strategy: 'keyword', corpus: 'documents' } });
     expect(result.ok()).toBe(true);
@@ -50,6 +52,7 @@ test('PDF upload, reindex and visibility work with real Ollama', async ({ page, 
   }
   await mongoose.connect(testUri);
   try {
+    // Age only the index metadata so the UI offers a rebuild for the same uploaded bytes.
     const result = await Document.updateOne({ _id: pdf._id }, { indexVersion: 0 });
     expect(result.modifiedCount).toBe(1);
   }
@@ -61,6 +64,8 @@ test('PDF upload, reindex and visibility work with real Ollama', async ({ page, 
   await expect(page.getByText('Document index updated.')).toBeVisible({ timeout: 60_000 });
   await expect(row).not.toContainText('Index update available.');
   await expect(row).toContainText('2 PDF pages');
+  // A fresh passage ID distinguishes replacement of the stored chunks from a metadata-only version
+  // bump.
   expect(await evidence()).not.toBe(previousPassage);
 
   const privateTitle = 'Administrator grant ledger reindex test';
@@ -72,6 +77,8 @@ test('PDF upload, reindex and visibility work with real Ollama', async ({ page, 
   const operator = 'browser-reindex-operator@example.test';
   const created = await page.request.post('/api/admin/users', { data: { email: operator, password, role: 'operator' } });
   expect(created.status()).toBe(201);
+  // Use a separate cookie jar so the operator’s access checks cannot inherit the administrator
+  // session.
   const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
   try {
     const operatorPage = await context.newPage();

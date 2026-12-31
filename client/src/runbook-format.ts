@@ -111,6 +111,8 @@ export function formatRunbookSelection(value: string, start: number, end: number
   }
 
   const firstLineStart = start === 0 ? 0 : value.lastIndexOf('\n', start - 1) + 1;
+  // A selection ending just after a newline stops at the next line’s first column. Keep that
+  // untouched line out of the formatting operation.
   const lastSelected = end > start && value[end - 1] === '\n' ? end - 1 : end;
   const followingLine = value.indexOf('\n', lastSelected);
   const lastLineEnd = followingLine === -1 ? value.length : followingLine;

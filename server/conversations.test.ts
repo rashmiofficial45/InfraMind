@@ -18,6 +18,8 @@ test('Clerk chat history survives a new session, isolates accounts and handles p
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const issuer = 'https://issuer.example.test';
   const origin = 'https://app.example.test';
+  // Issue a fresh session ID on every login. History should follow the provider subject across
+  // sessions.
   const sign = (sub: string) => new SignJWT({ sub, azp: origin, sid: 'sess_' + randomUUID() })
     .setProtectedHeader({ alg: 'RS256' }).setIssuedAt().setExpirationTime('5m').setIssuer(issuer).sign(privateKey);
   const app = express();
@@ -43,6 +45,8 @@ test('Clerk chat history survives a new session, isolates accounts and handles p
     const saved = await Conversation.create({ ownerId, title: 'Old [TLS] record',
       turns: [{ question: 'What expires?', answer: 'The certificate.', state: 'answered', sources: [] }] });
     const path = '/conversations/' + saved._id;
+    // Push the original record past the first page so filtering only the visible results cannot
+    // satisfy the search assertion.
     await Conversation.insertMany(Array.from({ length: 51 }, (_, i) => ({ ownerId, title: 'Example ' + i })));
     const recent = await (await call(owner, '/conversations')).json();
     assert.equal(recent.length, 50);
@@ -50,6 +54,8 @@ test('Clerk chat history survives a new session, isolates accounts and handles p
     const older = await (await call(owner, '/conversations?offset=50')).json();
     assert.equal(older.length, 2);
     assert.equal(older[1]._id, String(saved._id));
+    // The brackets in [TLS] would match a character class if the API treated the title query as a
+    // regular expression.
     const filtered = await (await call(owner, '/conversations?q=%5Btls%5D')).json();
     assert.deepEqual(filtered.map((item: { title: string }) => item.title), ['Old [TLS] record']);
     assert.equal((await call(owner, '/conversations?offset=-1')).status, 400);

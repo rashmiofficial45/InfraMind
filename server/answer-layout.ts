@@ -54,6 +54,8 @@ const background = /^(?:[^.!?\n]{1,50})\s+(?:is|are|means|refers to|requires|all
 const verification = /^(?:verify|confirm|validate|make sure|ensure)\b/i;
 const number = /(?<![\d,./])\b(?:\d+[ -])?\d+(?:,\d{3})*(?:\.\d+|\/\d+)?(?:\s+(?:seconds?|minutes?|hours?|days?|milliseconds?|ms|[KMG]i?B|percent)\b|%)/i;
 
+// Only decorate plain, single-line excerpts. Extra emphasis delimiters inside code or links can
+// change how the Markdown parser interprets the original quote.
 function emphasis(text: string) {
   if (/[`*_<>[\]\\]/.test(text) || text.includes('\n')) return text;
   if (warning.test(text)) return '*' + text + '*';

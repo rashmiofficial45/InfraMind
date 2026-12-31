@@ -2,6 +2,7 @@ import { numericPlan } from './quantities.js';
 import { mixedLookup, type LookupMode } from '../shared/lookup.js';
 
 import { contextualQuery, questionComponents } from './grounding.js';
+import { ellipticalFollow } from './claim-evidence.js';
 import type { AnswerStyle } from '../shared/answer-style.js';
 
 export function planDocumentQuestion(original: string, history: string[], style: AnswerStyle) {
@@ -92,6 +93,10 @@ export function planDocumentQuestion(original: string, history: string[], style:
       resolved=original+'\nPrevious topic: '+previous.slice(0,350);
     }
   }
+  // "How long is the wait?" names no subject of its own. Inside a conversation it continues the
+  // previous question, so search with both instead of matching any file that mentions a wait.
+  if (previous && resolved === original && ellipticalFollow(original) && !/[?;]\s*\S/.test(previous))
+    resolved = original + '\nPrevious topic: ' + previous.slice(0, 350);
   const correction = /^actually,?\s+(who owns .+|what is .+|when does .+)$/i.exec(original);
   const codes=previous?.match(/\b[A-Z]+-?\d+\b/g);
   if(codes?.length===1 && /\b(?:alarm|code|error|fault)\b/i.test(previous!) && /\b(?:it|this)\b/i.test(original) && /\breset\b/i.test(original))

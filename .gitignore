@@ -62,3 +62,7 @@ id_ecdsa
 *.tar.gz
 *.tgz
 *.zip
+
+# Versioned synthetic release checks only
+!/evaluation/rc4-v1/
+!/evaluation/rc4-v1/*.pdf

@@ -92,6 +92,7 @@ function repair(text: string) {
   return lines.join('\n');
 }
 
+/** Repair collapsed Markdown for display only. Stored source offsets refer to the input. */
 export function restoreLegacyFormatting(text: string) {
   if (!/\|[ \t]+\|[ \t]*:?-{3,}|\)[ \t]+-[ \t]+\[|[ \t]#{1,6}[ \t]+|(?:`{3,}|~{3,})[\w+-]*[ \t]+\S/.test(text)) return text;
 

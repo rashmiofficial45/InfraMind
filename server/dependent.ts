@@ -76,6 +76,8 @@ export async function dependentEvidence(plan:Plan, provider:Fetcher) {
     const proof=facts(page.text).slice(0,3).find(explains);
     if (!proof) continue;
     const detail=facts(await provider.expand(page) || page.text);
+    // Allow “It” only immediately after a sentence that establishes the ranked subject. Farther
+    // into the article the pronoun could refer to a different entity.
     const comparison=detail.find(s=>matches(s,plan.peer) && matches(s,plan.dimension) &&
       (matches(s,name) || /^It\b/.test(s) && detail.indexOf(s)===1 && explains(detail[0])) &&
       /\b(?:larger|smaller|greater|higher|taller|shorter|longer|more|less|equal|twice)\b/i.test(s));

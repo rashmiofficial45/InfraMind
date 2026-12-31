@@ -1,0 +1,149 @@
+.cmd-palette, .shortcuts-dialog {
+  margin: min(14vh, 120px) auto auto;
+  width: min(560px, calc(100vw - 24px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--floating-shadow);
+  overflow: hidden;
+}
+.cmd-palette::backdrop, .shortcuts-dialog::backdrop {
+  background: #00000080;
+  backdrop-filter: blur(4px);
+}
+html:has(:is(.cmd-palette, .shortcuts-dialog)[open]) { overflow: hidden; }
+.cmd-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.cmd-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  padding: 4px 0;
+}
+.cmd-search input::placeholder { color: var(--muted); }
+.cmd-close {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.cmd-close:hover, .cmd-close:focus-visible { background: var(--hover); color: var(--text); }
+.cmd-list {
+  max-height: min(54dvh, 420px);
+  overflow-y: auto;
+  padding: 6px;
+}
+.cmd-group {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 10px 10px 4px;
+}
+.cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.cmd-item svg:first-child { flex: none; color: var(--muted); }
+.cmd-item[aria-selected="true"] {
+  background: var(--tint);
+}
+.cmd-item[aria-selected="true"] svg:first-child { color: var(--text); }
+.cmd-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.cmd-meta {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmd-enter { flex: none; color: var(--muted); }
+.cmd-empty {
+  text-align: center;
+  color: var(--muted);
+  padding: 28px 16px;
+  font-size: 13.5px;
+}
+.cmd-foot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--side);
+}
+.cmd-foot span { display: inline-flex; align-items: center; gap: 4px; }
+.cmd-palette kbd, .shortcuts-dialog kbd {
+  font: 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+.cmd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 9px 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--raised) 60%, transparent);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.cmd-trigger:hover, .cmd-trigger:focus-visible { background: var(--hover); color: var(--text); border-color: color-mix(in srgb, var(--text) 22%, transparent); }
+.cmd-trigger kbd {
+  font: 11px/1.1 system-ui, sans-serif;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+@media (max-width: 600px) {
+  .cmd-trigger span, .cmd-trigger kbd { display: none; }
+  .cmd-trigger { width: 35px; padding: 0; justify-content: center; border-color: transparent; background: transparent; }
+}
+.shortcuts-dialog { padding: 18px 20px; width: min(440px, calc(100vw - 24px)); }
+.shortcuts-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.shortcuts-head h2 { font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
+.shortcuts-list { display: grid; gap: 8px; }
+.shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.shortcut-row:last-child { border-bottom: 0; }
+.shortcut-row dd { margin: 0; color: var(--muted); text-align: right; }

@@ -6,6 +6,8 @@ COPY tsconfig.json tsconfig.server.json vite.config.js ./
 COPY client ./client
 COPY server ./server
 COPY shared ./shared
+COPY gateway ./gateway
+COPY worker ./worker
 RUN npm run build && npm prune --omit=dev
 
 FROM node:22-bookworm-slim AS base-runtime

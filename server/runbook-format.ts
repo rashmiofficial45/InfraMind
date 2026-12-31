@@ -13,6 +13,8 @@ interface Span {
 
 function nodeSpan(text: string, node: Pick<RootContent, 'position'>): Span {
   const start = node.position!.start.offset!;
+  // Include indentation when it belongs to the block. Starting at the first visible character can
+  // change list nesting, while backing over non-whitespace would quote unrelated text.
   const lineStart = text.lastIndexOf('\n', start - 1) + 1;
   return { start: /^[\t ]*$/.test(text.slice(lineStart, start)) ? lineStart : start, end: node.position!.end.offset! };
 }

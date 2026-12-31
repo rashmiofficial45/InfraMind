@@ -23,26 +23,42 @@ jobs:
     env:
       INFRAMIND_TEST_MONGODB_URI: mongodb://127.0.0.1:27017/
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - name: Check tracked configuration filenames
+        run: |
+          python3 - <<'PYTHON'
+          import subprocess
+          files = subprocess.check_output(['git', 'ls-files', '-z']).split(b'\0')
+          for path in files:
+              name = path.rsplit(b'/', 1)[-1].lower()
+              if name in (b'.env.example', b'.env.sample', b'.env.template'):
+                  continue
+              if name == b'.env' or name.startswith(b'.env.'):
+                  raise SystemExit('Tracked environment file found. Keep real configuration outside Git.')
+          PYTHON
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm audit --audit-level high
       - run: npm run typecheck
-      - run: npm test
+      - name: Test API, answer grounding and workspace isolation
+        run: npm test
       - run: npm run build
+      - run: node scripts/check-bundle.mjs
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - name: Exercise guest questions and workspace UI in mobile Chromium
+        run: npm run test:e2e
       - run: docker build --tag inframind:ci .
       - name: Package verified image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: docker save inframind:ci | gzip -1 > inframind-image.tar.gz
       - name: Retain image for approved deployment
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: inframind-image-${{ github.sha }}
           path: inframind-image.tar.gz

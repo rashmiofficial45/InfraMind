@@ -43,6 +43,8 @@ export function RunbookEditor({ value, onChange, disabled }: RunbookEditorProps)
   const selection = useRef<{ start: number; end: number } | null>(null);
   const showPreview = preview && Boolean(value.trim());
 
+  // Formatting changes character offsets. Restore the selection after React writes the new value
+  // and before the browser paints the caret.
   useLayoutEffect(() => {
     if (selection.current && textarea.current) {
       textarea.current.setSelectionRange(selection.current.start, selection.current.end);

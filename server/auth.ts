@@ -2,11 +2,12 @@ import { createHash, randomBytes, scrypt as derive, timingSafeEqual } from 'node
 import { promisify } from 'node:util';
 import { Router } from 'express';
 import type { Request, RequestHandler } from 'express';
-import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
+import { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import type { Account, Role } from '../shared/contracts.js';
 import { HttpError, objectId, parse } from './config.js';
 import { Session, User } from './models.js';
+import { DistributedRateLimiter, type RateLimitPolicy } from './rate-limit.js';
 
 const scrypt = promisify(derive);
 const cookieName = 'inframind_session';
@@ -21,6 +22,7 @@ async function passwordHash(password: string, salt = randomBytes(16).toString('h
 }
 
 async function matches(password: string, hash?: string) {
+  // Do the expensive hash even for a missing account so a failed lookup has no cheap early exit.
   const candidate = await passwordHash(password, hash?.split(':')[0] ?? '0'.repeat(32));
   if (!hash) return false;
   const expected = Buffer.from(hash);
@@ -31,6 +33,8 @@ async function matches(password: string, hash?: string) {
 export async function bootstrapAdmin(env = process.env) {
   const { INFRAMIND_ADMIN_EMAIL: email, INFRAMIND_ADMIN_PASSWORD: password } = env;
   if (!email && !password) return;
+  // Bootstrap only an empty admin set. A restart with stale environment values must leave existing
+  // credentials alone.
   if (await User.exists({ role: 'admin' })) return;
   const admin = parse(credentials, { email, password });
   await User.create({ email: admin.email, passwordHash: await passwordHash(admin.password), role: 'admin' });
@@ -57,6 +61,8 @@ export async function authenticate(req: Request): Promise<Account> {
   if (req.visitor) return req.visitor;
   const token = fromCookie(req);
   if (!token) throw new HttpError(401, 'Sign in to continue.');
+  // MongoDB removes expired records asynchronously. Enforce expiry on each request and read the
+  // current account so role changes and disabling take effect immediately.
   const session = await Session.findOne({ digest: digest(token), expiresAt: { $gt: new Date() } }).lean();
   const user = session && await User.findOne({ _id: session.userId, disabled: { $ne: true } }).select('email role').lean();
   if (!user) throw new HttpError(401, 'Your session expired. Sign in to continue.');
@@ -73,22 +79,50 @@ export const allow = (...roles: Role[]): RequestHandler => (req, _res, next) => 
   next();
 };
 
-export const throttle = (limit: number, message: string, windowMs = 60_000) => rateLimit({
-  limit, windowMs, standardHeaders: 'draft-8', legacyHeaders: false,
-  keyGenerator: req => req.account ? `account:${req.account._id}` : ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? 'unknown'),
-  message: { error: message }, validate: { xForwardedForHeader: false },
-});
+let activeRateLimiter = new DistributedRateLimiter();
+export function setActiveRateLimiter(limiter: DistributedRateLimiter) {
+  activeRateLimiter = limiter;
+}
+export function getActiveRateLimiter() {
+  return activeRateLimiter;
+}
+
+export const throttle = (
+  limit: number,
+  message: string,
+  windowMs = 60_000,
+  policyName?: string,
+  fallbackLimit?: number,
+  keyFor?: (req: Request) => string,
+): RequestHandler => {
+  const policy: RateLimitPolicy = {
+    name: policyName ?? `limit_${limit}_${windowMs}`,
+    limit,
+    fallbackLimit: fallbackLimit ?? Math.max(1, Math.ceil(limit / 2)),
+    windowMs,
+    message,
+  };
+  return (req, res, next) => {
+    const key = keyFor
+      ? keyFor(req)
+      : req.account
+        ? `account:${req.account._id}`
+        : `ip:${ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? 'unknown')}`;
+    return activeRateLimiter.middleware(policy, () => key)(req, res, next);
+  };
+};
 
 export function authRoutes(secure: boolean) {
   const router = Router();
   const options = { httpOnly: true, sameSite: 'strict' as const, secure, path: '/' };
 
-  router.post('/login', throttle(8, 'Too many sign-in attempts. Try again later.', 10 * 60_000), async (req, res) => {
+  router.post('/login', throttle(8, 'Too many sign-in attempts. Try again later.', 10 * 60_000, 'login', 4), async (req, res) => {
     const { email, password } = parse(z.object({ email: emailSchema, password: z.string().min(1).max(256) }), req.body);
     const user = await User.findOne({ email }).lean();
     if (!(await matches(password, user?.passwordHash)) || !user || user.disabled) {
       throw new HttpError(401, 'Email or password is incorrect.');
     }
+    // Rotate the browser’s session on login without signing the user out on other devices.
     const previous = fromCookie(req);
     if (previous) await Session.deleteOne({ digest: digest(previous) });
     const token = randomBytes(32).toString('hex');
@@ -119,9 +153,12 @@ adminRoutes.post('/users', async (req, res) => {
 adminRoutes.patch('/users/:id', async (req, res) => {
   const id = parse(objectId, req.params.id);
   const { role, disabled } = parse(z.object({ role: z.enum(['operator', 'viewer']), disabled: z.boolean() }), req.body);
+  // Keep the admin exclusion in the write predicate so it still applies if the target role changes
+  // during the request.
   const user = await User.findOneAndUpdate({ _id: id, role: { $ne: 'admin' } }, { role, disabled }, { returnDocument: 'after' })
     .select('email role disabled').lean();
   if (!user) throw new HttpError(404, 'Managed account not found.');
+  // Re-enabling an account must not revive cookies issued before it was disabled.
   if (disabled) await Session.deleteMany({ userId: id });
   res.json(user);
 });

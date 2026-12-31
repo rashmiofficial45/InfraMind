@@ -72,6 +72,9 @@ export function articleCache(capacity = 16, ttl = 120_000) {
     if (!job) {
       if (pending.size>=capacity) return load(signal);
       const controller = new AbortController();
+      // The last reader can cancel and a replacement can start before this promise settles. Guard
+      // both cache publication and cleanup so the old job cannot overwrite or remove its
+      // successor.
       const promise = load(controller.signal).then(text=>{
         if (text && !controller.signal.aborted) {
           if (ready.size>=capacity) ready.delete(ready.keys().next().value!);

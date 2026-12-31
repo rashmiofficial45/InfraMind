@@ -1,97 +1,39 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { ChevronRight, LogOut, Moon, Sun } from 'lucide-react';
-import { ClerkProvider, useAuth, useClerk, useUser } from '@clerk/react';
-import { api, installBearer } from './api';
-import { Spaces, SpacesLink, useSpaceRoute } from './spaces';
-import { Copilot } from './copilot';
-import { Home, draftKey, type Appearance } from './landing';
-import type { Account, Health } from '../../shared/contracts';
-import { ModelPill } from './ui';
-import { Button } from './ui/button';
-import { WorkspaceShell } from './workspace-shell';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { api } from './api';
+import { Home, type Appearance } from './landing';
 import './home.css';
 
-function Visitor({ dark, toggle }: Appearance) {
-  const { isLoaded, isSignedIn, user } = useUser();
-  const { openSignIn, signOut } = useClerk();
-  const { getToken } = useAuth();
-  const [error, setError] = useState('');
-  const [health, setHealth] = useState<Health | null>(null);
-  const [id, setId] = useState('');
-  const [attempt, retry] = useState(0);
-  const [draft] = useState(() => sessionStorage.getItem(draftKey) || '');
-  const route = useSpaceRoute(!!draft);
-  const destination = '/dashboard' + (route || location.hash === '#chat' ? location.hash : '');
-  const home = location.pathname === '/';
-  useEffect(() => {
-    if (home || !isSignedIn) { setId(''); return; }
-    const controller = new AbortController();
-    const clear = installBearer(getToken);
-    const opts = { signal: controller.signal };
-    setError('');
-    Promise.all([api<Account>('/auth/session', opts), api<Health>('/health', opts)]).then(([account, health]) => {
-      if (controller.signal.aborted) return;
-      if (account.role !== 'guest') throw new Error();
-      sessionStorage.removeItem(draftKey);
-      setId(user.id);
-      setHealth(health);
-      document.title = 'Copilot · InfraMind';
-    }).catch(() => {
-      if (!controller.signal.aborted) setError('Could not open your dashboard. Please retry.');
-    });
-    return () => { controller.abort(); clear(); };
-  }, [home, user?.id, isSignedIn, getToken, attempt]);
-  useEffect(() => {
-    if (!home && id && !route) document.title = 'Copilot · InfraMind';
-  }, [home, id, route]);
-  useEffect(() => {
-    if (!id || health?.embeddingReady) return;
-    const abort = new AbortController();
-    const timer = window.setInterval(() => {
-      void api<Health>('/health', { signal: abort.signal }).then(setHealth).catch(() => {});
-    }, 15000);
-    return () => { clearInterval(timer); abort.abort(); };
-  }, [id, health?.embeddingReady]);
-  if (home && isSignedIn) return <Home dark={dark} toggle={toggle} signedIn error="" login={() => location.assign('/dashboard')}/>;
-  if (!isSignedIn) return <Home dark={dark} toggle={toggle} loading={!isLoaded} error=""
-    login={() => openSignIn({ forceRedirectUrl: destination, signUpForceRedirectUrl: destination })}/>;
-  const actions = <><ModelPill health={health} /><Button variant="ghost" size="icon" onClick={toggle}
-    aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}>{dark ? <Sun /> : <Moon />}</Button></>;
-  const name = user.fullName || user.firstName || 'Personal account';
-  const footer = <div className="side-foot">
-    <span className="avatar">{name.slice(0, 1).toUpperCase()}</span>
-    <div><strong>{name}</strong><small>Personal workspace</small></div>
-    <Button variant="ghost" size="icon" aria-label="Sign out" title="Sign out"
-    onClick={() => void signOut({ redirectUrl: '/' })}><LogOut /></Button>
-  </div>;
-  if (error || id !== user.id) return <WorkspaceShell accountId={user.id} variant="demo" label="Copilot sidebar" title={<strong>Copilot</strong>}
-    actions={actions} footer={footer} spaces={null} navigation={() => null}>
-    {error ? <div className="workspace-status" role="alert">{error} <Button onClick={() => retry(n => n + 1)}>Retry</Button></div>
-      : <p className="workspace-status" role="status">Opening your dashboard…</p>}
-  </WorkspaceShell>;
-  if (route) return <Spaces key={id} route={route} accountId={id} variant="demo" health={health} actions={actions} footer={footer}/>;
-  return <Copilot key={id} health={health} handoff={null} active initialQuestion={draft} visitor
-    renderWorkspace={(navigation, chat, header, tools) => <WorkspaceShell accountId={user.id} variant="demo" label="Copilot sidebar"
-      title={<><span>Copilot</span><ChevronRight size={14} className="workspace-breadcrumb-arrow" />{header}</>}
-      actions={<><SpacesLink compact />{tools}{actions}</>} footer={footer}
-      navigation={navigation}>
-      <h1 className="sr-only">Document Copilot</h1>
-      {chat}
-    </WorkspaceShell>} />;
+const ClerkSession = lazy(() => import('./clerk-session'));
+
+function hasActiveClerkHint() {
+  try {
+    // Only trust Clerk's cookie hint on HTTPS production origins; on loopback dev hosts,
+    // cookies are shared across ports and may belong to a different local project.
+    if (location.protocol !== 'https:') return false;
+    return /(?:^|;\s*)__client_uat=[1-9]\d*(?:;|$)/.test(document.cookie);
+  } catch { return false; }
 }
 
 export function Entrance({ appearance, team }: { appearance: Appearance; team: ReactNode }) {
   const [key, setKey] = useState<string>();
   const [failed, setFailed] = useState(false);
+  const [clerkNeeded, setClerkNeeded] = useState(() => location.pathname !== '/' || hasActiveClerkHint());
+  const [autoOpenSignIn, setAutoOpenSignIn] = useState(false);
   useEffect(() => {
-    api<{ publishableKey?: string }>('/sign-in').then(data => setKey(data.publishableKey || '')).catch(() => setFailed(true));
+    api<{ publishableKey?: string }>('/sign-in', { signal: AbortSignal.timeout(10000) }).then(data => setKey(data.publishableKey || '')).catch(() => setFailed(true));
   }, []);
+  // An empty key is a successful response selecting team login. A failed configuration request
+  // must not silently switch authentication modes.
   if (key === '') return team;
-  if (!key) return <Home {...appearance} login={() => {}} loading
+  // The provider replaces this temporary homepage. Do not accept a demo request it would discard.
+  if (!key) return <Home {...appearance} login={() => {}} loading demoPending={!failed}
     error={failed ? 'Sign-in is unavailable. Refresh to retry.' : ''}/>;
-  return <ClerkProvider publishableKey={key} telemetry={false} afterSignOutUrl="/" signInFallbackRedirectUrl="/dashboard" signUpFallbackRedirectUrl="/dashboard">
-    <Visitor {...appearance}/>
-  </ClerkProvider>;
+  // Defer third-party Clerk JS/UI (~755 KB decoded) and workspace code on the public landing page
+  // until a visitor has an active session cookie or chooses to sign in / open Copilot.
+  if (!clerkNeeded) return <Home {...appearance} error="" login={() => { setAutoOpenSignIn(true); setClerkNeeded(true); }}/>;
+  return <Suspense fallback={<Home {...appearance} login={() => {}} loading demoPending error="" />}>
+    <ClerkSession publishableKey={key} appearance={appearance} autoOpenSignIn={autoOpenSignIn} clearAutoOpen={() => setAutoOpenSignIn(false)} />
+  </Suspense>;
 }
 
 export function Privacy() {
@@ -102,7 +44,7 @@ export function Privacy() {
     <h2>Signing in</h2>
     <p>Clerk manages sign-in and session cookies. When you use Google or GitHub, Clerk receives your account identifier, basic profile and email to authenticate you. The dashboard can display your first name. InfraMind associates saved conversations with a derived account identifier. Signing in does not give you access to the private team workspace.</p>
     <h2>Questions and answers</h2>
-    <p>InfraMind processes questions with a self-hosted model on Oracle Cloud. The homepage demo accepts only preset questions, uses synthetic documents and does not save a conversation. Signed-in chat stores your questions, answers and citations in MongoDB so you can resume chats. Default personal chats search the sample runbooks. In Spaces, each chat searches only the files you add to that space. The app records operational metrics such as timings and outcomes. The browser temporarily holds a draft during sign-in and remembers your theme and sidebar layout.</p>
+    <p>InfraMind processes questions with a self-hosted model on Oracle Cloud. The homepage demo accepts only preset questions, uses synthetic documents and does not save a conversation. Signed-in chat stores your questions, answers and citations in MongoDB so you can resume chats. Copilot chats outside a space search the sample runbooks. In Spaces, each chat searches only the files you add to that space. The app records operational metrics such as timings and outcomes. The browser temporarily holds a draft during sign-in and remembers your theme and sidebar layout.</p>
     <h2>Document-grounded answers</h2>
     <p>Choose a space to ask about its files. Open a citation to inspect the passage behind an answer. If evidence is missing, upload another source or narrow the question.</p>
     <h2>Personal spaces</h2>

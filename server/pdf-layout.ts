@@ -52,6 +52,8 @@ function joinSpans(spans: Span[]) {
   for (let i = 1; i < spans.length; i++) {
     const left = spans[i - 1];
     const right = spans[i];
+    // A PDF can draw two words separately without encoding a space. Measure the gap relative to
+    // the local font so large headings and small body text use comparable spacing.
     const gap = right.x - left.right;
     if (gap > Math.min(left.size, right.size) * .14 && !/\s$/.test(result) && !/^\s/.test(right.text)) result += ' ';
     result += right.text;
@@ -62,6 +64,8 @@ function joinSpans(spans: Span[]) {
 function makeRow(spans: Span[]): Row {
   const cells: Span[][] = [];
   for (const span of spans) {
+    // A cell may contain several words. Require a wider gap for a column break than for an
+    // ordinary word boundary.
     const last = cells.at(-1)?.at(-1);
     if (last && span.x - last.right < Math.max(span.size, last.size) * 1.45) cells.at(-1)!.push(span);
     else cells.push([span]);
@@ -71,6 +75,33 @@ function makeRow(spans: Span[]): Row {
     x: spans[0].x, y: spans[0].y, right: spans.at(-1)!.right,
     size: spans.reduce((size, span) => Math.max(size, span.size), 0), monospace: spans.every(span => span.monospace),
   };
+}
+
+// Word processors draw a table as one box per cell, or as thin filled bars, instead of long lines.
+// Return every drawn edge as a line so all of them count as table borders.
+function borderLines(shapes: Shape[]) {
+  return shapes.flatMap(shape => {
+    const { left, bottom, right, top } = shape;
+    if (right - left < 1.5 || top - bottom < 1.5) return shape.strokeOnly || Math.max(right - left, top - bottom) >= 8 ? [shape] : [];
+    if (!shape.closedOutline || right - left < 16 || top - bottom < 8) return [];
+    return [{ ...shape, top: bottom }, { ...shape, bottom: top }, { ...shape, right: left }, { ...shape, left: right }];
+  });
+}
+
+// Tight ruled columns can sit closer together than ordinary word spacing allows. A drawn vertical
+// rule between two spans is stronger evidence of a column break than the width of the gap.
+function splitAtRules(row: Row, shapes: Shape[]): Row {
+  const rules = borderLines(shapes).filter(shape => shape.right - shape.left < 1.5 &&
+    shape.bottom <= row.y + 1 && shape.top >= row.y + row.size * .5);
+  if (!rules.length) return row;
+  const cells: Span[][] = [];
+  for (const [i, span] of row.spans.entries()) {
+    const before = row.spans[i - 1];
+    const divided = before && rules.some(rule => rule.left >= before.right - .5 && rule.right <= span.x + .5);
+    if (!before || divided || row.columns.includes(span.x)) cells.push([span]);
+    else cells.at(-1)!.push(span);
+  }
+  return cells.length === row.cells.length ? row : { ...row, cells: cells.map(joinSpans), columns: cells.map(cell => cell[0].x) };
 }
 
 function textRows(spans: Span[]) {
@@ -106,6 +137,8 @@ function bodyFontSize(rows: Row[]) {
   const sizes = new Map<number, number>();
   const prose = rows.filter(row => row.cells.length === 1 && !row.monospace);
   for (const row of prose.length > 1 ? prose : rows.filter(row => !row.monospace)) {
+    // Group small variations in the same type size and weight by text length so a few short
+    // headings do not dominate the body font estimate.
     const size = Math.round(row.size * 2) / 2;
     sizes.set(size, (sizes.get(size) ?? 0) + row.text.length);
   }
@@ -232,12 +265,21 @@ function tableEnd(rows: Row[], start: number, shapes: Shape[]) {
     samples.every(row => row.spans.some(span => span.font !== headerFont));
   const proseColumns = samples.every(row => row.cells.every(cell => cell.split(/\s+/).length >= 7));
   const widestRow = Math.max(first.right, rows[start + 1].right, rows[start + 2].right);
-  const horizontalRule = (top: number, bottom: number) => shapes.some(shape => shape.strokeOnly &&
-    shape.left <= first.x && shape.right >= widestRow - alignment && shape.top - shape.bottom < 1 &&
-    shape.top < top && shape.top > bottom);
+  const lines = borderLines(shapes).filter(shape => shape.top - shape.bottom < 1.5);
+  const horizontalRule = (top: number, bottom: number) => {
+    // Cell borders may be short segments. Together they must span the row without a gap.
+    let reached = first.x;
+    const between = lines.filter(line => line.top < top && line.top > bottom).sort((a, b) => a.left - b.left);
+    for (const line of between) if (line.left <= reached + 2) reached = Math.max(reached, line.right);
+    return reached >= widestRow - alignment && reached > first.x;
+  };
   const ruled = horizontalRule(first.y, rows[start + 1].y) && horizontalRule(rows[start + 1].y, rows[start + 2].y);
   // Equal x positions alone are also common in multi-column prose.
-  if (!ruled && (!headerStylesDiffer || proseColumns)) return start;
+  // Without borders, a labelled grid of figures is still unambiguous: text headings over number columns.
+  const figure = (cell: string) => /^[$€£₹]?\s*\(?[-−]?[$€£₹]?\d[\d,.]*\s*%?\)?$/.test(cell);
+  const figures = columns.length >= 3 && first.cells.every(cell => /\p{L}|^(?:19|20)\d{2}$/u.test(cell)) &&
+    samples.every(row => /\p{L}/u.test(row.cells[0]) && row.cells.slice(1).every(figure));
+  if (!ruled && !figures && (!headerStylesDiffer || proseColumns)) return start;
   let end = start + 3;
   while (aligns(end)) end++;
   return end;
@@ -461,9 +503,11 @@ async function extractPage(page: PDFPageProxy) {
   const footerZone = Math.min(...verticalBounds) + Math.abs(verticalBounds[1] - verticalBounds[0]) * .05;
   const normal = rows.filter(row => row.y > footerZone || row.size > body * .85);
   const footer = rows.filter(row => row.y <= footerZone && row.size <= body * .85);
-  return [markdownRows(normal, body, shapes), ...footer.map(row => row.text)].filter(Boolean).join('\n\n');
+  return [markdownRows(normal.map(row => splitAtRules(row, shapes)), body, shapes), ...footer.map(row => row.text)].filter(Boolean).join('\n\n');
 }
 
+// Keep unreadable pages in the stream so callers can report gaps using the PDF’s original page
+// numbers. Cancellation must still stop the entire import.
 export async function* pageStream(pdf: PDFDocumentProxy, { signal, ocr }: ExtractionOptions = {}): AsyncGenerator<PdfPageResult> {
 
   const usable = (text: string) => /[\p{L}\p{N}]/u.test(text);

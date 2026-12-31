@@ -5,6 +5,8 @@ const calculation = z.strictObject({
   operands: z.array(z.number().finite()).min(2).max(16),
 });
 
+// Return undefined for invalid inputs or non-finite results. Callers must distinguish a rejected
+// calculation from a legitimate zero.
 export function calculate(input: unknown): number | undefined {
   const parsed = calculation.safeParse(input);
   if (!parsed.success) return;
@@ -22,6 +24,8 @@ export function calculate(input: unknown): number | undefined {
   return Number.isFinite(result) ? result : undefined;
 }
 
+// The offset depends on daylight saving rules at the requested instant. Preserve the minutes for
+// zones with fractional-hour offsets.
 export function offsetMinutes(zone: string, instant: Date) {
   const parts = new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'longOffset', hour: 'numeric' })
     .formatToParts(instant);

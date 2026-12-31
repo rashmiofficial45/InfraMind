@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { describeError } from './ui';
 
+/** Refresh keeps the previous result visible until the replacement request succeeds. */
 export function useData<T>(path: string) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState('');

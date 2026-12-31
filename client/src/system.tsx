@@ -23,6 +23,8 @@ export function Playground() {
   const [strategy, setStrategy] = useState<Strategy>('hybrid');
   const [corpus, setCorpus] = useState('all');
   const [query, setQuery] = useState('');
+  // Keep the submitted query and settings with the ranking. Editing the next query must leave the
+  // previous results correctly labelled.
   const [search, setSearch] = useState<(SearchResult & { query: string; strategy: Strategy; corpus: string }) | null>(null);
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [source, setSource] = useState<Evidence | null>(null);

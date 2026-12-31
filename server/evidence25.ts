@@ -161,8 +161,85 @@ function procedure(q: string, entries: Excerpt[], title: string) {
   return ordered;
 }
 
+// A unique, complete duration statement can go straight to quote verification.
+// Any qualification or competing time leaves selection to the normal pipeline.
+function explicitDuration(question: string, entries: Excerpt[], sources: Evidence[]) {
+  const subject = /^(?:how long is|what is the duration of) (?:the )?([\w-]+(?: [\w-]+){1,8})\??$/i.exec(question)?.[1];
+  if (!subject || /\b(?:it|its|that|this|and|or|before|after|for|in)\b/i.test(subject)) return;
+  if (!sources[0]?.recordId || !sources.every(s=>s.kind === 'document' && s.recordId === sources[0].recordId)) return;
+  const unit = /(?:ms|milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b/i;
+  const context = sources.map(s=>s.title + '\n' + s.text).join('\n');
+  if (context.match(new RegExp('(?<![a-z])' + unit.source, 'gi'))?.length !== 1 || rule.test(context) || danger.test(context) ||
+      (context.toLowerCase().match(qualifier) ?? []).some(t => !contains(normalize(subject), t)) ||
+      /\b(?:except|previously|former|draft|instead|otherwise|however|but|only|changed|revised|not|extended|superseded)\b/i.test(context)) return;
+  const target = normalize(subject);
+  const statement = new RegExp('^(?:the )?([\\w-]+(?: [\\w-]+)*) (?:is|lasts) \\d+(?:\\.\\d+)?\\s*' + unit.source + '\\.?$', 'i');
+  const hits = entries.filter(e => {
+    const match = statement.exec(e.text.trim());
+    return match && normalize(match[1]) === target;
+  });
+  if (hits.length === 1) return hits;
+}
+
+// Carry a role across an explicit change of subject only when both refer
+// to the same kind of entity. Never reuse a name from an assistant answer.
+const roleQuestion = /^who is (?:the )?([\p{L}-]+) (of|for) (?:the )?([\p{L}-]+(?: [\p{L}-]+){0,3}) ([\p{L}-]+)\??$/iu;
+const ambiguousSubject = /\b(?:and|or|other|previous|next|former|current|its|this|that|their|same|new|old|another)\b/i;
+
+export function roleFollowUp(question: string, previous: string) {
+  const next = /^(?:what|how) about (?:the )?([\p{L}-]+(?: [\p{L}-]+){0,3}) ([\p{L}-]+)\??$/iu.exec(question);
+  if (!next || ambiguousSubject.test(question)) return;
+  const prior = roleQuestion.exec(previous);
+  if (prior && !ambiguousSubject.test(previous) && normalize(prior[4]) === normalize(next[2]))
+    return `Who is the ${prior[1]} ${prior[2]} the ${next[1]} ${next[2]}?`;
+}
+
+// Match a complete field assignment, not just words on the same page.
+// A comparison needs a unique statement from each named record.
+function namedFacts(question: string, entries: Excerpt[], sources: Evidence[]) {
+  const role = roleQuestion.exec(question);
+  const pair = /^compare (?:the )?([\p{L}-]+(?: [\p{L}-]+){0,2}) (?:for|of|between) (?:the )?([\p{L}-]+(?: [\p{L}-]+){0,3}) and (?:the )?([\p{L}-]+(?: [\p{L}-]+){0,3})[?.!]?$/iu.exec(question);
+  if (!role && !pair) return;
+  const subjects = role ? [normalize(role[3] + ' ' + role[4])] : pair!.slice(2).map(normalize);
+  if (new Set(subjects).size !== subjects.length || subjects.some(s => !s || ambiguousSubject.test(s)) ||
+      sources.some(s => s.kind !== 'document' || !s.recordId || danger.test(s.text) ||
+        /\b(?:former(?:ly)?|previously|no longer|changed|replaced|acting|interim|draft|superseded|revised|exception|except|unless|instead|however|expired|retired)\b/i.test(s.title + ' ' + s.text))) return;
+  const field = role ? normalize(role[1]) : normalize(pair![1]).replace(/([^s])s$/, '$1');
+  const mentions = entries.filter(e => contains(normalize(e.text), field) || contains(normalize(e.text), field + 's'));
+  const selected: Excerpt[] = [];
+  for (const subject of subjects) {
+    const name = subject.split(' ').slice(0, -1).join(' ');
+    const related = mentions.filter(e => {
+      const title = normalize(plainTitle(e.title));
+      return contains(normalize(e.text), name || subject) || title === subject || (name && title === name);
+    });
+    if (related.length !== 1) return;
+    const entry = related[0];
+    if (rule.test(entry.text) || entry.text.match(qualifier)) return;
+    const title = normalize(plainTitle(entry.title));
+    // A PDF heading can precede the first sentence on a separate line.
+    const text = entry.text.trim().split('\n').at(-1)!.trim();
+    const match = /^(?:[Tt]he )?([\p{L} -]+?) is ([\p{L}-]+(?: [\p{L}-]+){0,3})\.$/u.exec(text);
+    if (!match || /\b(?:not|unknown|pending|unassigned|tbd|redacted|unavailable|proposed|only|if|and|or|possibly|likely|planned)\b/i.test(entry.text)) return;
+    const label = normalize(match[1]).replace(/ (of|for) the /, ' $1 ');
+    const labels = [subject+' '+field, field+' of '+subject, field+' for '+subject];
+    const record = sources.find(s => s.id === entry.source)?.recordId;
+    if (pair && name && title === name && sources.some(s => s.recordId === record && contains(normalize(s.text), subject)))
+      labels.push(name+' '+field);
+    if (!labels.includes(label)) return;
+    if (role && (!/^(?:\p{Lu}\p{Ll}+[ -]){1,3}\p{Lu}\p{Ll}+$/u.test(match[2]) ||
+        /\b(?:team|group|department|office|committee|staff)\b/i.test(match[2]))) return;
+    selected.push({ ...entry, text });
+  }
+  if (new Set(selected.map(e => sources.find(s => s.id === e.source)?.recordId)).size === subjects.length) return selected;
+}
+
 export function documentSupport(question: string, candidates: Excerpt[], sources: Evidence[], missingIdentity = false) {
   if (/\n|\b(?:across|other|versus|why|difference|calculate|instead|or)\b|\?(?!\s*include\b).+\w/i.test(question)) return;
+  const duration = explicitDuration(question, candidates, sources);
+  if (duration) return duration;
+  const facts = !missingIdentity && namedFacts(question, candidates, sources);
+  if (facts) return facts;
   const target = namedDocument(question, candidates, sources);
   if (!target) return;
   const scopes = new Set(question.toLowerCase().match(qualifier) ?? []);

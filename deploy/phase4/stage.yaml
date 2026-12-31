@@ -1,0 +1,62 @@
+name: inframind-rc4
+services:
+  rc4-app:
+    image: "${STAGE_IMAGE:?local image required}"
+    pull_policy: never
+    restart: "no"
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=48m,mode=1777,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.16
+    mem_limit: 320m
+    memswap_limit: 320m
+    pids_limit: 64
+    stop_grace_period: 15s
+    logging:
+      driver: local
+      options: {max-size: "2m", max-file: "2"}
+    network_mode: none
+    volumes:
+      - type: bind
+        source: "${RC_SOCKET_DIR:?dedicated empty socket directory required}"
+        target: /run/rc
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${RC_WEB_DIR:?empty app socket directory required}"
+        target: /run/web
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./bridge.mjs
+        target: /bridge.mjs
+        read_only: true
+        bind: {create_host_path: false}
+    environment:
+      NODE_OPTIONS: --max-old-space-size=176 --import=/bridge.mjs
+      MONGODB_URI: "mongodb://%2Frun%2Frc%2Fmongo.sock/inframind_rc4?directConnection=true"
+      OLLAMA_URL: http://127.0.0.1:11434
+      INFRAMIND_ADMIN_EMAIL: "rc4@example.test"
+      INFRAMIND_ADMIN_PASSWORD: "${RC_PASSWORD:?disposable credential required}"
+      CHAT_MODEL: qwen3.5:4b-q4_K_M
+      EMBED_MODEL: qwen3-embedding:0.6b
+      CHAT_CONTEXT: "4096"
+      CHAT_MAX_TOKENS: "256"
+      KEEP_ALIVE: "-1m"
+      AI_QUEUE_LIMIT: "1"
+      AI_QUEUE_TIMEOUT_MS: "120000"
+      AI_TIMEOUT_MS: "180000"
+      AI_EMBED_TIMEOUT_MS: "60000"
+      AI_SERIALIZE_OLLAMA: "1"
+      RAG_TOP_K: "4"
+      PROMPT_TOKEN_CALIBRATION: "1"
+      EMBED_CACHE_ENABLED: "1"
+      EMBED_CACHE_MAX_ENTRIES: "256"
+      EMBED_CACHE_MAX_BYTES: "4194304"
+      EMBED_CACHE_TTL_MS: "600000"
+    healthcheck:
+      test: ["CMD", "env", "-u", "NODE_OPTIONS", "node", "-e", "fetch('http://127.0.0.1:3001/api/healthz').then(r=>process.exit(r.ok?0:1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 2

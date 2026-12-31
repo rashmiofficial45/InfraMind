@@ -10,6 +10,6 @@
     "noEmitOnError": true,
     "types": ["node"]
   },
-  "include": ["server/**/*.ts", "shared/**/*.ts"],
-  "exclude": ["server/**/*.test.ts"]
+  "include": ["server/**/*.ts", "shared/**/*.ts", "gateway/**/*.ts", "worker/**/*.ts"],
+  "exclude": ["server/**/*.test.ts", "gateway/**/*.test.ts", "worker/**/*.test.ts"]
 }

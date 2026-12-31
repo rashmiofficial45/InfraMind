@@ -2,6 +2,15 @@
 
 See [document intelligence](DOCUMENTS_3.md) for the ingestion and answer path.
 
+## From a question to a checked answer
+
+1. **Choose a scope.** The [chat route](../server/workflows.ts) accepts only a preset index from a guest. The server owns the question, context and [sample documents](../server/demo-corpus.ts). For private requests it checks the signed-in owner, space and optional file before retrieval. A file ID alone cannot grant access.
+2. **Rank active passages.** [Retrieval](../server/retrieval.ts) reads ready files and their active revisions, then checks each chunk against that file’s revision. Combining keyword and vector matches helps keep exact identifiers alongside related concepts. Exact ranking scans the bounded collection, so larger spaces cost more per query.
+3. **Calculate only supported cases.** The guest maintenance comparison uses two cited durations. A separate private-space [calculation path](../server/derived.ts) matches quarter headers, a row and the currency before computing a percentage. For example, a change from $1,200 to $1,500 yields 25%. Missing values, duplicate matches or a zero denominator prevent that calculation. The [fixture](../server/reliability312.test.ts) tests the parsed table directly. It cannot establish PDF extraction quality.
+4. **Bind and save.** React renders only validated citation positions as controls. Before saving a private turn, the route rechecks ownership and serializes the write with other updates to that space through [a process-local queue](../server/spaces.ts). Replicas would need shared coordination. Guest turns skip conversation persistence.
+
+[API tests](../server/demo.test.ts) verify the guest boundary and comparison. [Account tests](../server/spaces.test.ts) exercise private file, search and chat isolation. [Operational events](../server/observability.ts) record counts, durations and restricted error codes so a slow request can be investigated without logging its text.
+
 ## Collections
 
 | Collection | Scope and important indexes |
@@ -30,7 +39,7 @@ Team accounts use the HTTP-only session cookie from `POST /api/auth/login`. The 
 
 The dashboard opens **My Files**. Select a file in the sidebar to focus its indexed row. **Copilot** lists your chats across spaces and reopens each in its original scope. **All Spaces** lists your collections. **Ask My Files** opens the home collection's chat history. Use **Ask Copilot** inside another collection to ask about its files.
 
-Drop in one or more PDF, Markdown, TXT, CSV, JSON or LOG files. Text formats use UTF-8. Each file is indexed independently, and a duplicate within the same space reuses the existing record. The current instance allows 20 spaces per account, 250 MiB of originals per account, 5 MiB and 200 passages per file, 100 pages per PDF and 5,000 passages per space. Keep the page open until the upload queue finishes.
+Drop in one or more PDF, Markdown, TXT, CSV, JSON or LOG files. Text formats use UTF-8. Each file is indexed independently, and a duplicate within the same space reuses the existing record. The [upload service](../server/knowledge.ts) allows 250 MiB of originals per account and 5 MiB per file. Each account can own 20 spaces. Each private space can hold 12,000 passages across its files. The [PDF parser](../server/document-index.ts) accepts up to 750 pages and three million extracted characters per PDF. The separate team index has a 5,000-passage retrieval budget. Keep the page open until the upload queue finishes.
 
 - GET and POST /api/spaces list owned spaces and create one. PATCH and DELETE /api/spaces/:id rename and delete empty spaces. Remove files and chats explicitly first.
 - GET and POST /api/spaces/:id/files list and index files. The file resource accepts DELETE and a POST to its /reindex suffix. The API checks ownership before upload and again inside the queue.

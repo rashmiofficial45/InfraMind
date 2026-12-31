@@ -10,3 +10,7 @@
 !server/**
 !shared
 !shared/**
+!gateway
+!gateway/**
+!worker
+!worker/**

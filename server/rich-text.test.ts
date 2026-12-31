@@ -16,7 +16,7 @@ test('a saved flattened reference list renders labeled links and a distinct evid
     sources: [source], select: () => undefined,
   }));
   assert.match(html, /<ul>\s*<li><a[^>]*>Set up a custom domain<\/a><\/li>/);
-  assert.match(html, /<li><a[^>]*>CNAME records<\/a> <button[^>]*aria-label="Source 1: DNS guide"/);
+  assert.match(html, /<li><a[^>]*>CNAME records<\/a>\u00a0<button[^>]*aria-label="Source 1: DNS guide"/);
 });
 
 test('standard Markdown keeps headings, ordered lists, and inline code', () => {

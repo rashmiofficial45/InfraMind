@@ -52,6 +52,17 @@ test('asking for a budget owner or a refund policy does not request a price', ()
   assert.equal(missing('Who is the named owner of the north gallery?', 'The North Gallery is owned by Priya Patel.'), false);
 });
 
+test('an indirect financial question cannot be answered by a schedule or owner alone', () => {
+  const q = 'What does the ferry guide say about its annual budget?';
+  const entries = ['The crossing lasts 35 minutes.', 'The route owner is Marine Operations.'];
+  assert.ok(missing(q, ...entries));
+  for (const evidence of ['No budget was approved.', 'Funding is under review.', 'The allocation was $25,000.']) {
+    assert.equal(missing(q, ...entries, evidence), false);
+  }
+  assert.equal(missing('What does the guide say about its upload limit?', 'Upload up to 30 files.'), false);
+  assert.equal(missing('What does the report say about the fare?', 'Travel is free.'), false);
+});
+
 test('a selected quote must carry the requested scope, even when a better line was available', async () => {
   const question = 'What is the actual production budget for Acorn?';
   const sources = [{

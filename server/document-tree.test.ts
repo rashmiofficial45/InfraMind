@@ -7,7 +7,7 @@ import { annualValue, mappedClaims, periodAnswer } from './table-facts.js';
 import { planDocumentQuestion } from './chat-plan.js';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { RichText } from '../client/src/rich-text.js';
+import { loadKatex, RichText } from '../client/src/rich-text.js';
 import { datedFocus, definition, focus, statusQuote, supportedScope } from './claim-evidence.js';
 import { indexEvidence, linePrompt, readLineSelection } from './grounding.js';
 import { readSelection } from './grounding.js';
@@ -72,7 +72,8 @@ test('previous year follows only one dated subject', () => {
   );
   assert.equal(planDocumentQuestion('What about the previous year?', [q], 'auto').needsClarification, true);
 });
-test('both views retain math, code, tables and clickable citations across stream prefixes', () => {
+test('both views retain math, code, tables and clickable citations across stream prefixes', async () => {
+  await loadKatex();
   const text = 'Evidence [1]\n\nDetail here.\n\n|a|b|\n|---|---|\n|1|2|\n\n```js\nlet a = 1;\n```\n\n$$x^2$$';
   for (const structured of [false, true]) {
     const render = (t: string) =>
@@ -89,7 +90,7 @@ test('both views retain math, code, tables and clickable citations across stream
       assert.match(render(t), /aria-label="Source 1/);
     const html = render(text);
     for (const tag of ['table', 'code', 'math']) assert.match(html, new RegExp('<' + tag + '[ >]'));
-    assert.equal(html.includes('<h2>Answer'), structured);
+    assert.equal(/<h2>(?:<span[^>]*>[^<]*<\/span>)?Answer/.test(html), structured);
   }
 });
 

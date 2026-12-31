@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
-  ArrowRight, ArrowUpRight, BookOpen, ChartNoAxesCombined, CircleAlert, Cylinder,
-  FileText, Layers3, LifeBuoy, LockKeyhole, Plus, Radar, RefreshCw, Sparkles, Trash2, Upload,
+  ArrowRight, ArrowUpRight, BookOpen, ChartNoAxesCombined, CircleAlert, Cpu, Cylinder,
+  FileText, Layers3, LifeBuoy, LockKeyhole, MessageSquare, Plus, Radar, RefreshCw, Trash2, Upload,
 } from 'lucide-react';
-import { useReducedMotion } from 'motion/react';
-import * as m from 'motion/react-m';
 import { incidentStatuses, priorities } from '../../shared/contracts';
 import type { Account, DocumentRecord, Health, Incident, IncidentStatus, Priority } from '../../shared/contracts';
+import { toast } from 'sonner';
 import { api, json } from './api';
+import { confirmDialog } from './confirm-dialog';
 import { RunbookEditor } from './runbook-editor';
 import { Empty, ModelPill, Notice, Panel, describeError, prettyDate } from './ui';
 import { Button } from './ui/button';
@@ -17,7 +17,6 @@ import { useData } from './use-data';
 interface Counts { documents: number; chunks: number; openIncidents: number }
 
 export function Overview({ health }: { health: Health | null }) {
-  const prefersReduction = useReducedMotion();
   const overview = useData<Counts>('/overview');
   const incidents = useData<Incident[]>('/incidents');
   const stats = [
@@ -27,14 +26,14 @@ export function Overview({ health }: { health: Health | null }) {
   ];
 
   return <>
-    <m.section className="hero" initial={prefersReduction ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .24 }}>
+    <section className="hero overview-hero">
       <div className="hero-content">
         <h2>Infrastructure<br />troubleshooting</h2>
         <p>Investigate infrastructure issues with answers grounded in your runbooks and resolved incidents.</p>
         <div className="hero-actions"><Button asChild><a href="#copilot">Open Copilot <ArrowRight /></a></Button>
           <Button asChild variant="outline"><a href="#knowledge">Browse knowledge</a></Button></div>
       </div>
-    </m.section>
+    </section>
     <Notice error text={overview.error || incidents.error} />
     <div className="stats-grid">{stats.map(({ label, value, icon: Icon, url }) =>
       <a key={label} href={url} className="panel stat">
@@ -56,7 +55,7 @@ export function Overview({ health }: { health: Health | null }) {
         <div className="runtime-row"><Cylinder size={18} /><span>MongoDB</span>
           <span className={`badge ${health?.database ? 'badge-positive' : ''}`}>{health ? health.database ? 'Connected' : 'Unavailable' : 'Checking'}</span></div>
         <div className="runtime-row"><Radar size={18} /><span>Ollama</span><ModelPill health={health} /></div>
-        <div className="runtime-row"><Sparkles size={18} /><span>Chat model</span><code>{health?.model ?? '—'}</code></div>
+        <div className="runtime-row"><Cpu size={18} /><span>Chat model</span><code>{health?.model ?? '—'}</code></div>
       </Panel>
     </div>
   </>;
@@ -74,6 +73,8 @@ export function Knowledge({ account }: { account: Account }) {
   const form = useRef<HTMLFormElement>(null);
   const editor = account.role !== 'viewer';
   const documents = (list.data ?? []).filter(doc => doc.title.toLowerCase().includes(filter.trim().toLowerCase()));
+  // The server can still be rebuilding an index after a page reload. Poll for jobs reported by the
+  // server as well as the one started in this tab.
   const indexing = working.startsWith('reindex:') || Boolean(list.data?.some(doc => doc.indexState === 'reindexing'));
   const refreshDocuments = list.refresh;
 
@@ -87,9 +88,15 @@ export function Knowledge({ account }: { account: Account }) {
   async function run(label: string, job: () => Promise<string>) {
     if (working) return;
     setError(''); setNotice(''); setWorking(label);
-    try { setNotice(await job()); }
-    catch (error) { setError(describeError(error)); }
-    finally { setWorking(''); list.refresh(); }
+    try {
+      const msg = await job();
+      setNotice(msg);
+      toast.success(msg);
+    } catch (error) {
+      const msg = describeError(error);
+      setError(msg);
+      toast.error('Action failed', { description: msg });
+    } finally { setWorking(''); list.refresh(); }
   }
 
   function upload(event: FormEvent<HTMLFormElement>) {
@@ -97,11 +104,13 @@ export function Knowledge({ account }: { account: Account }) {
     const payload = new FormData(event.currentTarget);
     if (!file) payload.delete('file');
     void run('upload', async () => {
-      const result = await api<{ alreadyIndexed?: boolean }>('/documents', { method: 'POST', body: payload });
+      const result = await api<{ alreadyIndexed?: boolean; status?: string }>('/documents', { method: 'POST', body: payload });
       form.current?.reset();
       setFile(undefined);
       setPasted('');
-      return result?.alreadyIndexed ? 'An identical document is already indexed for this visibility.' : 'Document indexed.';
+      if (result?.alreadyIndexed) return 'An identical document is already indexed for this visibility.';
+      if (result?.status === 'uploaded' || result?.status === 'queued') return 'Document queued for background indexing.';
+      return 'Document indexed.';
     });
   }
 
@@ -154,8 +163,15 @@ export function Knowledge({ account }: { account: Account }) {
                 return 'Document index updated.';
               })}><RefreshCw /> {working === 'reindex:' + doc._id ? 'Re-indexing…' : doc.indexState === 'failed' ? 'Retry' : 'Re-index'}</Button>}
             {editor && <Button variant="ghost" size="icon" aria-label={`Delete ${doc.title}`} disabled={Boolean(working) || doc.indexState === 'reindexing'}
-              onClick={() => {
-                if (window.confirm(`Delete “${doc.title}”, its stored original, and its embeddings?`)) void run('delete', async () => {
+              onClick={async () => {
+                const ok = await confirmDialog({
+                  title: `Delete “${doc.title}”?`,
+                  description: 'Its stored original file and embeddings will be permanently removed.',
+                  confirmLabel: 'Delete document',
+                  cancelLabel: 'Cancel',
+                  tone: 'danger',
+                });
+                if (ok) void run('delete', async () => {
                   await api('/documents/' + doc._id, { method: 'DELETE' });
                   return 'Document deleted.';
                 });
@@ -193,7 +209,7 @@ function IncidentRow({ item, editor, handoff, saved }: {
       <label>Resolution<textarea name="resolution" maxLength={5000} defaultValue={item.resolution} rows={3} /></label>
       <div className="inline-actions"><Button type="submit" disabled={working}>Save</Button>
         <Button variant="ghost" onClick={() => { setEditing(false); setError(''); }}>Cancel</Button></div>
-    </form> : <div className="inline-actions"><Button variant="outline" size="sm" onClick={() => handoff(item)}><Sparkles /> Ask Copilot</Button>
+    </form> : <div className="inline-actions"><Button variant="outline" size="sm" onClick={() => handoff(item)}><MessageSquare /> Ask Copilot</Button>
       {editor && <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>Update status</Button>}</div>}
   </article>;
 }
@@ -218,8 +234,13 @@ export function Incidents({ account, handoff }: { account: Account; handoff: (it
       form.reset();
       setStatus('Open');
       setNotice('Incident created.');
+      toast.success('Incident created');
       list.refresh();
-    } catch (error) { setError(describeError(error)); }
+    } catch (error) {
+      const msg = describeError(error);
+      setError(msg);
+      toast.error('Could not create incident', { description: msg });
+    }
     finally { setWorking(false); }
   }
 

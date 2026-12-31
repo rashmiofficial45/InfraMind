@@ -7,7 +7,7 @@ import { Ollama } from './ollama.js';
 import { createApp } from './app.js';
 import { readConfig } from './config.js';
 import { Conversation } from './models.js';
-import { demoQuestions } from '../shared/demo.js';
+import { comparisonDemoIndex, demoQuestions } from '../shared/demo.js';
 
 const uri = process.env.INFRAMIND_TEST_MONGODB_URI;
 test('guest demo streams preset requests only and never persists turns', { skip: !uri }, async t => {
@@ -24,6 +24,8 @@ test('guest demo streams preset requests only and never persists turns', { skip:
       }
       return new Response(JSON.stringify({ message: { content: '{"lines":[1]}' }, done: true }) + '\n');
     }
+    // Keep the local HTTP boundary real and record any attempt to send a document question to an
+    // external provider.
     const target = new URL(String(url));
     if (target.hostname === '127.0.0.1') return real(url, init);
     queries.push(target.hostname);
@@ -38,6 +40,8 @@ test('guest demo streams preset requests only and never persists turns', { skip:
       const post = (body: object, path = 'demo/chat') => real('http://127.0.0.1:' + address.port + '/api/' + path, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
+      // Pair valid preset IDs with private fields to catch handlers that accidentally merge
+      // visitor input into a trusted preset.
       for (const payload of [{ index: -1 }, { index: 0, spaceId: 'hidden' }, { index: 1, question: 'override' }, { index: 1, conversationId: 'hidden' }]) {
         assert.equal((await post(payload)).status, 400);
       }
@@ -62,7 +66,13 @@ test('guest demo streams preset requests only and never persists turns', { skip:
         const done = await run(index);
         assert.equal(done.state, index === 8 ? 'abstained' : 'answered', index + ' ' + done.answer);
         if (index === 0) assert.equal(done.sources[0].page, 2);
-        if (index === 2) assert.match(done.answer, /15 minutes/);
+        if (index === comparisonDemoIndex) {
+          assert.match(done.answer, /15 minutes/);
+          const cited = done.citations.map(({sourceId}: {sourceId: number}) =>
+            done.sources.find(({id}: {id: number}) => id === sourceId).text).join('\n');
+          assert.match(cited, /East maintenance lasts 35 minutes/);
+          assert.match(cited, /West maintenance lasts 50 minutes/);
+        }
         if (index === 4) assert.match(done.answer, /18/);
         assert.equal(done.tool,undefined);
         if(index!==8)assert.ok(done.citations.length);

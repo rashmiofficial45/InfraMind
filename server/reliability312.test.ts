@@ -47,6 +47,17 @@ test('quarterly sums and percentages preserve cell coordinates and refuse duplic
   const growth = 'How much did ropes grow in percentage terms from Q1 to Q2 2023?';
   assert.match(countAnswer(growth, [doc(t)], presentationFor(growth))!.text, /25%/);
 });
+test('staging example B-22 computes a change only with matching currency and a nonzero baseline', () => {
+  const q = 'How much did blue mug receipts increase in percentage terms from Q1 to Q2 2024?';
+  const t = '| Product | Q1 2024 | Q2 2024 |\n| --- | --- | --- |\n| Blue mugs | $1,200 | $1,500 |';
+  const solve = (table: string) => countAnswer(q, [doc(table)], presentationFor(q));
+  const result = solve(t)!;
+  assert.match(result.text, /25%/);
+  assert.ok(mappedClaims(result.text, result.citations, [doc(t)]));
+  assert.equal(solve(t.replace('$1,500', '€1,500')), undefined);
+  assert.equal(solve(t.replace('$1,200', '$0')), undefined);
+  assert.equal(solve(t + '\n| Blue mugs | $1,200 | $1,600 |'), undefined);
+});
 test('collapsed statement rows need exact header, direction, scale and unique edition', () => {
   const t =
     '(euros in thousands)\nYear Ended March 31,\n2025 2024 2023\n\nRent earned 5,010 4,000 3,012 Other fees 920 100 90';

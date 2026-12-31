@@ -11,6 +11,7 @@ export interface Passage {
   passageId?: string;
   text: string;
   embedding?: number[];
+  embeddingNorm?: number;
   similarity?: Map<number[],number>;
 }
 
@@ -21,6 +22,7 @@ export function chunkText(text: string, size = passageWords, overlap = 30) {
   if (!Number.isInteger(size) || size < 1 || !Number.isInteger(overlap) || overlap < 0 || overlap >= size) {
     throw new Error('Invalid chunk parameters');
   }
+  // A long unbroken token can exceed the character budget before the first word fits.
   const words = text.trim().split(/\s+/).filter(Boolean).flatMap(word =>
     word.length <= 256 ? [word] : word.match(/[\s\S]{1,256}/gu) ?? [],
   );
@@ -33,6 +35,8 @@ export function chunkText(text: string, size = passageWords, overlap = 30) {
     }
     chunks.push(words.slice(start, end).join(' '));
     if (end >= words.length) break;
+    // Character limits can shorten a chunk below the requested overlap. Always advance by at least
+    // half the actual chunk.
     const effectiveOverlap = Math.min(overlap, Math.floor((end - start) / 2));
     start = end - effectiveOverlap;
   }
@@ -51,10 +55,12 @@ function splitLongBlock(text: string, start: number, end: number, characters = p
     let length = Math.min(characters, extraWord);
     if (start + length < end) {
       const available = window.slice(0, length);
+      // Prefer a complete line so a command or table row stays intact when there is room.
       const newline = available.lastIndexOf('\n');
       const whitespace = available.search(/\s\S*$/);
       if (newline > 0) length = newline + 1;
       else if (whitespace > 0) length = whitespace + 1;
+      // When forced to split a word, leave a trailing high surrogate with its low surrogate.
       else if (/[\uD800-\uDBFF]$/.test(available)) length--;
     }
     parts.push({ start, end: start + length });
@@ -84,6 +90,8 @@ function splitRunbookBlock(text: string, block: RunbookBlock): RunbookSpan[] {
         header = caption + header;
       }
     }
+    // Check every row before splitting. A single row too large to fit with its header makes this
+    // row-preserving strategy unsafe.
     if (header && rows.every(row => fitsPassage(header + text.slice(row.start, row.end)))) {
       const tables: RunbookSpan[] = [];
       let rowStart = rows[0].start;
@@ -101,6 +109,8 @@ function splitRunbookBlock(text: string, block: RunbookBlock): RunbookSpan[] {
 
   const code = node.type === 'code' ? fencedRunbookCode(body) : undefined;
   if (code) {
+    // Each chunk must render as standalone code. Reserve room for both fences and their newlines
+    // before cutting the body.
     const characters = passageCharacters - code.opening.length - code.fence.length - 2;
     const words = passageWords - (code.opening.match(/\S+/g)?.length ?? 0) - 1;
     if (characters >= 2 && words > 0 && code.start < code.end) {
@@ -133,6 +143,8 @@ export function chunkRunbook(input: string) {
   let sectionBoundary = 0;
   for (let index = 0; index < spans.length; index++) {
     const span = spans[index];
+    // A reconstructed span can include a repeated header. Slicing the original text would lose
+    // that context.
     if (span.rendered) {
       if (start !== undefined) chunks.push(text.slice(start, end));
       chunks.push(span.rendered);
@@ -170,8 +182,15 @@ export function cosine(a: number[], b: number[]) {
 
 export function squaredNorm(vector: number[]) {
   let sum = 0;
-  for (const component of vector) sum += component * component;
+  for (let i = 0; i < vector.length; i++) sum += vector[i] * vector[i];
   return sum;
+}
+
+// Fast single-pass cosine when both squared L2 norms are already precomputed and validated.
+export function measuredCosineWithNorms(a: number[], b: number[], normA: number, normB: number) {
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+  return Math.max(-1, Math.min(1, dot / Math.sqrt(normA * normB)));
 }
 
 // Call only after validating both arrays and matching dimensions.
@@ -180,52 +199,152 @@ export function measuredCosine(a: number[], b: number[], x: number) {
   let y = 0;
   for (let i = 0; i < a.length; i++) {
     dot += a[i] * b[i];
-    y += b[i] ** 2;
+    y += b[i] * b[i];
   }
   return Math.max(-1, Math.min(1, dot / Math.sqrt(x * y)));
 }
 
+// Bounded min-heap keeping only the top K scored items in O(N log K) time and O(K) memory.
+function selectTopK<T extends { score: number }>(items: T[], limit: number): T[] {
+  if (limit <= 0) return [];
+  if (items.length <= limit) return items.sort((a, b) => b.score - a.score);
+  const heap: T[] = [];
+  const siftUp = (i: number) => {
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (heap[parent].score <= heap[i].score) break;
+      const tmp = heap[parent]; heap[parent] = heap[i]; heap[i] = tmp;
+      i = parent;
+    }
+  };
+  const siftDown = (i: number) => {
+    while (true) {
+      const left = (i << 1) + 1;
+      const right = left + 1;
+      let smallest = i;
+      if (left < heap.length && heap[left].score < heap[smallest].score) smallest = left;
+      if (right < heap.length && heap[right].score < heap[smallest].score) smallest = right;
+      if (smallest === i) break;
+      const tmp = heap[smallest]; heap[smallest] = heap[i]; heap[i] = tmp;
+      i = smallest;
+    }
+  };
+  for (const item of items) {
+    if (heap.length < limit) {
+      heap.push(item);
+      siftUp(heap.length - 1);
+    } else if (item.score > heap[0].score) {
+      heap[0] = item;
+      siftDown(0);
+    }
+  }
+  return heap.sort((a, b) => b.score - a.score);
+}
+
 const stopWords = new Set('a an the of for in to on is are do does should could would how when what where with this that my i me can and or using about check help suggest safe troubleshooting steps incident document'.split(' '));
-const tokens = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) ?? [];
+const TOKEN_RE = /[\p{L}\p{N}_-]{2,}/gu;
+const OWNER_QUERY_RE = /^who owns (?:the )?([\p{L}\d_-]+(?: [\p{L}\d_-]+){0,3})[?.!]?$/iu;
+const OWNER_STOP_RE = /\b(?:it|them|that|this|or|and)\b/i;
+const tokens = (text: string): string[] => text.toLowerCase().match(TOKEN_RE) ?? [];
+// Lightweight English stemmer for lexical overlap (e.g. coordinates/coordinator, shifts/shift)
+// without perturbing short identifiers or exact codes.
+const stemToken = (word: string): string => {
+  if (word.length < 5 || !/^[a-z]+$/.test(word)) return word;
+  const stem = word.replace(/(?:ation|ator|ates|ating|ate|tion|ing|ers?|ed|es|s)$/, '');
+  return stem.length >= 4 ? stem : word;
+};
 // Calibrated on the bundled synthetic runbooks for Qwen3 Embedding 0.6B.
 export const defaultRelevance = { semanticFloor: 0.5, keywordFloor: 0.3, lexicalRerank: 0 };
 
-export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding' | 'similarity'>>(
+export interface RankOptions {
+  queryNorm?: number;
+  tokenCache?: WeakMap<object, string[]>;
+}
+
+export function rank<T extends Pick<Passage, 'title' | 'text' | 'embedding' | 'embeddingNorm' | 'similarity'>>(
   query: string, vector: number[], chunks: T[], limit = 4, strategy: Strategy = 'hybrid', relevance = defaultRelevance,
+  options?: RankOptions,
 ) {
   const queryTerms = [...new Set(tokens(query).filter(word => !stopWords.has(word)))];
+  const minMatches = Math.min(queryTerms.length, 2);
+  const queryLen = Math.max(queryTerms.length, 1);
+  // Pre-validate and compute query norm once per rank() call instead of per chunk.
+  const needsVector = strategy !== 'keyword';
+  const validQuery = needsVector && vector.length > 0 && validVector(vector);
+  const queryNorm = validQuery
+    ? (options?.queryNorm !== undefined && Number.isFinite(options.queryNorm) && options.queryNorm > 0
+      ? options.queryNorm : squaredNorm(vector))
+    : 0;
   // An active-voice question can have no literal verb overlap with its
   // passive answer. Require a complete statement about the named subject
   // before allowing the ownership paraphrase through the lexical floor.
-  const owner = /^who owns (?:the )?([\p{L}\d_-]+(?: [\p{L}\d_-]+){0,3})[?.!]?$/iu.exec(query.trim());
-  const owns = owner && !/\b(?:it|them|that|this|or|and)\b/i.test(owner[1])
+  const owner = OWNER_QUERY_RE.exec(query.trim());
+  const owns = owner && !OWNER_STOP_RE.test(owner[1])
     ? new RegExp('(?:^|[.!?\\n]\\s*)(?:the )?' + owner[1] + ' (?:is owned by|owner is) \\S', 'iu')
     : undefined;
+  const semWeight = 0.8 - relevance.lexicalRerank;
+  const lexWeight = 0.2 + relevance.lexicalRerank;
   const results = [];
   for (const chunk of chunks) {
-    // Only query terms can match. Avoid building a passage-wide set for short queries.
-    const terms = tokens(chunk.text + ' ' + chunk.title);
+    // Reuse precomputed chunk token lists across multi-pass hierarchy() calls.
+    let terms = options?.tokenCache?.get(chunk);
+    if (!terms) {
+      terms = tokens(chunk.text + ' ' + chunk.title);
+      options?.tokenCache?.set(chunk, terms);
+    }
     let matchedTerms = 0;
+    let stemmedChunk: string[] | undefined;
     if (queryTerms.length <= 8) {
-      for (const term of queryTerms) if (terms.includes(term)) matchedTerms++;
+      for (const term of queryTerms) {
+        if (terms.includes(term)) { matchedTerms++; continue; }
+        const stem = stemToken(term);
+        if (stem !== term) {
+          stemmedChunk ??= terms.map(stemToken);
+          if (stemmedChunk.includes(stem)) matchedTerms++;
+        }
+      }
     } else {
       const unique = new Set(terms);
-      for (const term of queryTerms) if (unique.has(term)) matchedTerms++;
+      let uniqueStems: Set<string> | undefined;
+      for (const term of queryTerms) {
+        if (unique.has(term)) { matchedTerms++; continue; }
+        const stem = stemToken(term);
+        if (stem !== term) {
+          uniqueStems ??= new Set(terms.map(stemToken));
+          if (uniqueStems.has(stem)) matchedTerms++;
+        }
+      }
     }
-    const directOwner = owns?.test(chunk.text);
-    const keyword = directOwner ? 1 : matchedTerms / Math.max(queryTerms.length, 1);
-    const keywordMatch = keyword >= relevance.keywordFloor && (directOwner || matchedTerms >= Math.min(queryTerms.length, 2));
-    const semantic = strategy === 'keyword' ? null
-      : chunk.similarity?.get(vector) ?? (validVector(chunk.embedding, vector.length) && validVector(vector) ? cosine(vector, chunk.embedding) : null);
-    if (strategy !== 'keyword' && semantic === null) continue;
+    const directOwner = owns?.test(chunk.text) ?? false;
+    const keyword = directOwner ? 1 : matchedTerms / queryLen;
+    const keywordMatch = keyword >= relevance.keywordFloor && (directOwner || matchedTerms >= minMatches);
+    let semantic: number | null = null;
+    if (needsVector) {
+      const cached = chunk.similarity?.get(vector);
+      if (cached !== undefined) {
+        semantic = cached;
+      } else if (validQuery && chunk.embedding && chunk.embedding.length === vector.length) {
+        if (chunk.embeddingNorm !== undefined && Number.isFinite(chunk.embeddingNorm) && chunk.embeddingNorm > 0) {
+          semantic = measuredCosineWithNorms(vector, chunk.embedding, queryNorm, chunk.embeddingNorm);
+        } else if (validVector(chunk.embedding, vector.length)) {
+          semantic = measuredCosine(vector, chunk.embedding, queryNorm);
+        }
+      }
+      if (semantic === null) continue;
+    }
     const semanticMatch = semantic !== null && semantic >= relevance.semanticFloor;
-    const matches = { keyword: keywordMatch, semantic: semanticMatch, hybrid: keywordMatch || semanticMatch };
-    if (!matches[strategy]) continue;
-    const scores = { keyword, semantic: semantic ?? 0, hybrid: (semantic ?? 0) * (0.8 - relevance.lexicalRerank) + keyword * (0.2 + relevance.lexicalRerank) };
-    const score = scores[strategy];
+    // Separate eligibility from ordering. A strong literal identifier or a semantic paraphrase can
+    // qualify a hybrid candidate before the weighted score orders the survivors.
+    const eligible = strategy === 'keyword' ? keywordMatch
+      : strategy === 'semantic' ? semanticMatch
+      : keywordMatch || semanticMatch;
+    if (!eligible) continue;
+    const score = strategy === 'keyword' ? keyword
+      : strategy === 'semantic' ? (semantic ?? 0)
+      : (semantic ?? 0) * semWeight + keyword * lexWeight;
     results.push({ ...chunk, semantic, keyword, score });
   }
-  return results.sort((a, b) => b.score - a.score).slice(0, limit);
+  return limit < results.length ? selectTopK(results, limit) : results.sort((a, b) => b.score - a.score);
 }
 
 export const evidenceInstructions = [

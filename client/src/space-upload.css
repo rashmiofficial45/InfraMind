@@ -1,0 +1,175 @@
+.upload-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(528px, 100% - 28px);
+  max-height: calc(100dvh - 40px);
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--floating-shadow);
+  overscroll-behavior: contain;
+}
+.upload-dialog::backdrop { background: rgb(0 0 0 / .48); }
+.upload-body { padding: 14px 17px 17px; }
+.upload-body > .space-row { margin-bottom: 12px; padding-left: 5px; }
+.upload-body h2 { font-size: 16px; font-weight: 580; letter-spacing: -.025em; }
+.upload-body > .space-row button { color: var(--muted); }
+#upload-destination {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+#upload-destination svg, .space-queue svg { flex: none; }
+.upload-offline { color: var(--muted); margin-top: 14px; font-size: 13px; text-wrap: pretty; }
+.upload-dialog .upload-offline { text-align: center; }
+.upload-done { display: flex; width: 100%; margin-top: 8px; }
+.upload-dialog .space-queue { padding-inline: 3px; scroll-padding-block: 52px 4px; }
+.upload-dialog .space-queue .space-row:first-child {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+@media (max-width: 420px) {
+  .upload-dialog .space-queue .space-row[data-error=true] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 4px 8px;
+  }
+  .upload-dialog .space-queue [data-error=true] span:last-of-type {
+    grid-area: 2 / 2 / 3 / -1;
+    max-width: none;
+    margin-left: 0;
+    text-align: left;
+  }
+}
+
+.space-queue { margin-top: 12px; font-size: 13px; max-height: 35dvh; overflow: auto; overscroll-behavior: contain; }
+.space-queue .space-row { padding-block: 7px; }
+.space-queue .space-row > :last-child:is(button) { color: var(--muted); }
+.space-queue .space-row + .space-row { border-top: 1px solid var(--line); }
+.space-queue span { min-width: 0; overflow-wrap: anywhere; }
+.space-queue span:last-of-type { margin-left: auto; text-align: right; color: var(--muted); flex-shrink: 0; max-width: 42%; }
+.space-queue [data-error="true"] span:last-of-type { flex-shrink: 1; }
+.space-queue [data-error="true"] span:last-of-type { color: var(--bad); }
+.library-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px 14px;
+  padding-top: 10px;
+  color: var(--muted);
+  font-size: .7875rem;
+}
+.library-footer > span, .library-footer summary {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-height: 38px;
+}
+.library-footer:has(> span) { justify-content: space-between; padding-inline: 10px; }
+.library-footer > details { text-align: center; }
+.library-footer svg { flex: none; }
+.library-footer summary {
+  list-style: none;
+  cursor: pointer;
+  border-radius: 8px;
+  width: fit-content;
+  margin-inline: auto;
+}
+.library-footer summary::-webkit-details-marker { display: none; }
+.library-footer summary:hover { color: var(--text); }
+.library-footer details[open] svg { transform: rotate(180deg); }
+.library-footer details[open] { max-width: 100%; }
+.library-footer:has(> span) details { text-align: right; }
+.library-footer:has(> span) summary { margin-right: 0; }
+.library-footer p { text-wrap: pretty; }
+.library-drop-indicator {
+  position: sticky;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
+  gap: 10px;
+  padding: 14px 20px;
+  width: fit-content;
+  pointer-events: none;
+  background: var(--text);
+  color: var(--canvas);
+  font-weight: 540;
+  border-radius: 100px;
+  box-shadow: var(--floating-shadow);
+}
+.space-library[data-over=true] .file-table { opacity: .55; }
+.space-library[data-over=true]::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: -9px;
+  border: 1px dashed var(--muted);
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.space-library .space-queue {
+  scroll-margin-block: calc(var(--workspace-toolbar-height) + 12px) 64px;
+  margin: 0 0 12px;
+  padding: 6px 14px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  border-radius: 14px;
+}
+.space-library .upload-offline { margin: 0 0 14px; }
+
+@container spaces (width < 590px) {
+  .library-footer:has(> span) { padding: 8px 0; }
+  .library-footer > span { display: none; }
+  .library-footer:has(> span) details { text-align: left; }
+  .library-footer:has(> span) summary { margin: 0; }
+  .space-library > .drop-field.is-short ~ .upload-actions button { flex-grow: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .library-drop-indicator { animation: reveal-backdrop .15s ease-out; }
+}
+@media (max-width: 460px) {
+  .upload-body { padding: 12px 13px 14px; }
+  .upload-dialog { border-radius: 26px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .upload-dialog[open] { animation: show-upload .2s cubic-bezier(.2,.8,.2,1); }
+  .upload-dialog[open]::backdrop { animation: reveal-backdrop .15s ease-out; }
+}
+@keyframes show-upload { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes reveal-backdrop { from { opacity: 0; } }
+
+/* The upload card holds the picture, so the list around it grows with the dialog. */
+.space-queue.has-card { max-height: none; overflow: visible; margin-top: 0; }
+.upload-dialog .space-queue.has-card { padding-inline: 0; }
+.space-queue.has-card .upload-card + .space-row { margin-top: 12px; }
+.space-queue .upload-card span { max-width: none; margin-left: 0; text-align: left; }
+.space-queue .upload-card .upload-card-name { color: var(--text); }
+.space-queue.has-card[data-over="true"] .pixel-preview { outline: 2px dashed var(--drop-ink); outline-offset: -8px; }
+.upload-dialog .space-queue.has-card .space-row { position: static; }
+.upload-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.upload-actions.upload-actions [data-slot="button"][data-slot] { flex: 1 1 150px; margin: 0; border-radius: 100px; }
+.space-library > .drop-field.is-short ~ .upload-actions { justify-content: flex-end; margin: 0 0 20px; }
+.space-library > .drop-field.is-short ~ .upload-actions button { flex-grow: 0; }
+.upload-dialog .upload-done[data-slot="button"] { border-radius: 100px; font-weight: 540; }
+.upload-note { margin-top: 12px; text-align: center; font-size: 13px; color: var(--muted); }
+.space-library > .drop-field { margin: 0 auto 16px; }
+.space-library > .drop-field:not(.is-short) { max-width: 640px; }
+.space-library:not(:has(> .drop-field)) > :is(.space-queue.has-card, .upload-actions) {
+  width: 100%;
+  max-width: 528px;
+  margin-inline: auto;
+}
+.space-library:not(:has(> .drop-field)) > .space-queue.has-card {
+  padding: 17px;
+  border-radius: 30px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line), var(--floating-shadow);
+}

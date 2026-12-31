@@ -71,6 +71,6 @@ test('runbook formatting and preview checklist edits survive submission', async 
   const submitted = page.waitForRequest(request => request.url().endsWith('/api/documents') && request.method() === 'POST');
   await page.getByRole('button', { name: 'Index document' }).click();
   expect((await submitted).postData()).toContain('- [x] Confirm the CNAME');
-  await expect(page.getByText('Document indexed.')).toBeVisible();
+  await expect(page.locator('#main-content').getByText('Document indexed.')).toBeVisible();
   await expect(draft).toHaveValue('');
 });

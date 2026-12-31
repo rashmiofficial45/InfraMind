@@ -5,6 +5,8 @@ export function findFlattenedTables(text: string) {
   let separator;
   divider.lastIndex = 0;
   while ((separator = divider.exec(text)) !== null) {
+    // Use the divider to fix the expected row width. The first and last pipes enclose the row, so
+    // the empty strings outside them do not count as cells.
     const columns = separator[0].split('|').length - 2;
     const lineStart = text.lastIndexOf('\n', separator.index - 1) + 1;
     const preceding = text.slice(lineStart, separator.index);

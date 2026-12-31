@@ -1,3 +1,38 @@
+# Example production reverse-proxy configuration for Caddy (do not edit live host unreviewed).
+#
+# Ownership:
+# - Express owns CSP, HSTS (when PUBLIC_ORIGIN is HTTPS), X-Frame-Options, Referrer-Policy,
+#   no-store on private APIs, and immutable /assets/* vs revalidated *.html caching.
+# - Caddy provides zstd + gzip compression on non-streaming responses (Brotli requires a custom
+#   xcaddy build module; zstd + gzip are built in).
+# - SSE (/api/chat, /api/demo/chat) and NDJSON upload progress (/api/spaces/*/files) MUST bypass
+#   compression buffering and flush immediately (`flush_interval -1`).
+#
+# Set INFRAMIND_TRUSTED_PROXY on the app container to the exact immediate proxy IP observed
+# inside `inframind_app_net` (verify with `docker network inspect inframind_app_net`).
+
 {$INFRAMIND_DOMAIN} {
-  reverse_proxy 127.0.0.1:3001
+  @streaming {
+    path /api/chat /api/demo/chat /api/spaces/*/files
+  }
+
+  handle @streaming {
+    reverse_proxy 127.0.0.1:3001 {
+      flush_interval -1
+      transport http {
+        read_timeout 330s
+        write_timeout 330s
+      }
+    }
+  }
+
+  handle {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3001 {
+      transport http {
+        read_timeout 60s
+        write_timeout 60s
+      }
+    }
+  }
 }

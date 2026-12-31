@@ -26,6 +26,8 @@ export function textSource(text: string): DocumentSource {
 }
 
 export function fileSource(file: Express.Multer.File): DocumentSource {
+  // Keep structured text as supplied. Parsing and serializing JSON or CSV could change whitespace,
+  // quoting and the passages readers see.
   switch (extname(file.originalname).toLowerCase()) {
     case '.json':
     case '.csv':
@@ -41,6 +43,8 @@ export function fileSource(file: Express.Multer.File): DocumentSource {
   }
 }
 
+// Include the parser kind in the digest because identical bytes can yield different passages when
+// interpreted as text and as a PDF.
 export function sourceDigest(source: DocumentSource) {
   return createHash('sha256').update(source.kind).update('\0').update(source.bytes).digest('hex');
 }
@@ -50,6 +54,8 @@ export async function prepareIndex(source: DocumentSource, signal?: AbortSignal)
   let plan: IndexPlan;
   if (source.kind === 'text') {
     let content: string;
+    // Reject malformed UTF-8 before a replacement character can silently change an identifier or a
+    // value in the evidence.
     try { content = new TextDecoder('utf-8', { fatal: true }).decode(source.bytes); }
     catch { throw new HttpError(400, 'Text uploads must use UTF-8 encoding.'); }
     if (content.length > 500_000) throw new HttpError(413, 'Extracted text exceeds 500,000 characters.');
@@ -66,9 +72,13 @@ export async function prepareIndex(source: DocumentSource, signal?: AbortSignal)
         let characters = 0;
         plan = { chunks: [], pages: pdf.numPages, ocrEnabled: Boolean(ocr), ocrPages: 0, unindexedPages: [] };
         for await (const page of pageStream(pdf, { signal, ocr })) {
+          // Yield to the event loop between pages so CPU-heavy PDF extraction never starves BullMQ job lock renewals.
+          await new Promise<void>(resolve => setImmediate(resolve));
           characters += page.text.length;
           if (characters > 3_000_000) throw new HttpError(413, 'PDF exceeds 3 million extracted characters. Split it by chapter.');
           if(page.mode === 'ocr') plan.ocrPages!++;
+          // Carry the heading path across page breaks, but chunk one page at a time so each
+          // passage has an unambiguous page number.
           const batch = structurePages([page], path);
           if(!batch.length) plan.unindexedPages!.push(page.page);
           if (plan.chunks.length + batch.length > 12000) throw new HttpError(413,'Split this PDF into smaller sections (12,000 passage space budget).');

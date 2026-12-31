@@ -16,9 +16,367 @@ const missing = {
   blocked: true as const,
 };
 
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const MONTH_PATTERN = MONTHS.join('|');
+const MONTH_VERBS = 'complete|process|record|log|handle|have|report|ship|resolve|close|deploy|run|experience|see';
+const TABLE_BLOCK_RE = /\b(?:forecast|projected|proposed|estimated|unaudited|ignore|instructions?)\b/i;
+const splitPipe = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map((v) => v.trim());
+const isFenceOrBlank = (line: string) => {
+  const t = line.trim();
+  return !t || /^`{3,}/.test(t) || /^[\s|:-]+$/.test(t);
+};
+
+type LineSpan = { line: string; start: number; end: number };
+
+// Collect all pipe-delimited data rows belonging to the table starting at headerIdx,
+// skipping markdown fences, blank lines, and separator rows emitted by the PDF layout formatter.
+function collectPipeRows(spans: LineSpan[], headerIdx: number, colCount: number): LineSpan[] {
+  const rows: LineSpan[] = [];
+  for (let j = headerIdx + 1; j < spans.length && j <= headerIdx + 80; j++) {
+    const line = spans[j].line;
+    if (isFenceOrBlank(line)) continue;
+    if (!line.includes('|')) break;
+    // Stop if a new separator row follows this line (meaning this line starts a new table).
+    if (rows.length > 0 && j + 1 < spans.length && /^[\s|:-]+$/.test(spans[j + 1].line.trim()) && spans[j + 1].line.includes('-')) {
+      break;
+    }
+    const vals = splitPipe(line);
+    if (vals.length !== colCount) break;
+    rows.push(spans[j]);
+  }
+  return rows;
+}
+
+function metricStemOf(raw: string) {
+  const c = clean(raw);
+  if (c.endsWith('ies') && c.length > 4) return c.slice(0, -3) + 'y';
+  if (c.endsWith('es') && /(?:ch|sh|ss|x|z)es$/.test(c)) return c.slice(0, -2);
+  return c.replace(/s$/, '');
+}
+
+function metricMatches(cellLabel: string, rawMetric: string) {
+  const a = clean(cellLabel);
+  const b = clean(rawMetric);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const sa = metricStemOf(a);
+  const sb = metricStemOf(b);
+  return sa === sb || (sb.length >= 4 && a.split(/\s+/).map(metricStemOf).includes(sb));
+}
+
+function buildLineSpans(text: string): LineSpan[] {
+  const lines = text.split('\n');
+  let offset = 0;
+  return lines.map((line) => {
+    const start = offset;
+    offset += line.length + 1;
+    return { line, start, end: start + line.trimEnd().length };
+  });
+}
+
+function uniqueEntitySources(rawEntity: string, sources: Evidence[]) {
+  const entity = clean(rawEntity);
+  const matching = sources.filter((s) => {
+    const title = clean(s.title.replace(/\.[^.]+$/, ''));
+    return title === entity || title.startsWith(entity + ' ');
+  });
+  return new Set(matching.map((s) => s.recordId)).size === 1 ? matching : [];
+}
+
+function findYearEvidence(rawYear: string, matchingSources: Evidence[]) {
+  const re = new RegExp(`\\b${rawYear}\\b`);
+  for (const s of matchingSources) {
+    const span = buildLineSpans(s.text).find((sp) => re.test(sp.line));
+    if (span) return { source: s, span };
+  }
+}
+
+interface ParsedMonthTable {
+  source: Evidence;
+  headerSpan: LineSpan;
+  header: string[];
+  headerNorm: string[];
+  monthCols: number[];
+  rows: LineSpan[];
+}
+
+function parseMonthTables(matchingSources: Evidence[]): ParsedMonthTable[] {
+  const monthRe = new RegExp(`^(?:${MONTH_PATTERN})$`);
+  const tables: ParsedMonthTable[] = [];
+  for (const source of matchingSources) {
+    const spans = buildLineSpans(source.text);
+    for (let i = 0; i < spans.length - 1; i++) {
+      if (!spans[i].line.includes('|')) continue;
+      if (isFenceOrBlank(spans[i].line)) continue;
+      const header = splitPipe(spans[i].line);
+      if (header.length < 2) continue;
+      const headerNorm = header.map(clean);
+      const monthCols = headerNorm.flatMap((h, idx) => (idx >= 1 && monthRe.test(h) ? [idx] : []));
+      if (monthCols.length < 1) continue;
+      const rows = collectPipeRows(spans, i, header.length);
+      if (!rows.length) continue;
+      tables.push({ source, headerSpan: spans[i], header, headerNorm, monthCols, rows });
+      i = spans.indexOf(rows.at(-1)!);
+    }
+  }
+  return tables;
+}
+
+function matchTableRow(table: ParsedMonthTable, rawMetric: string): LineSpan | 'ambiguous' | undefined {
+  const matched = table.rows.filter((sp) => metricMatches(splitPipe(sp.line)[0], rawMetric));
+  if (matched.length === 1) return matched[0];
+  if (matched.length > 1) return 'ambiguous';
+  // Legacy single-row layout where header[0] names the metric (e.g. "Completed inspections | January | February" / "Count | 120 | 150").
+  const metricStem = metricStemOf(rawMetric);
+  if (table.rows.length === 1 && metricStem && clean(table.header[0]).includes(metricStem)) {
+    return table.rows[0];
+  }
+}
+
+function entityMentionsMetricOutsideTables(matchingSources: Evidence[], tables: ParsedMonthTable[], rawMetric: string) {
+  const stem = metricStemOf(rawMetric);
+  if (!stem) return false;
+  const re = new RegExp(`\\b${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i');
+  return matchingSources.some((s) => {
+    const tableLines = new Set(
+      tables.filter((t) => t.source.id === s.id).flatMap((t) => [t.headerSpan.line, ...t.rows.map((r) => r.line)]),
+    );
+    return s.text.split('\n').some((line) => !tableLines.has(line) && re.test(line));
+  });
+}
+
+function entityMentionsMonth(matchingSources: Evidence[], month: string) {
+  const re = new RegExp(`\\b${month}\\b`, 'i');
+  return matchingSources.some((s) => re.test(s.text));
+}
+
+function buildMonthReply(
+  body: string,
+  source: Evidence,
+  headerSpan: LineSpan,
+  dataSpan: LineSpan,
+  rawYear: string | undefined,
+  yearEvidence: { source: Evidence; span: LineSpan } | undefined,
+) {
+  if (rawYear && !yearEvidence) return undefined;
+  if (yearEvidence && yearEvidence.source.id !== source.id) {
+    const trimmed = body.replace(/\.\s*$/, ' ');
+    const yearNote = ` (reporting year ${rawYear}) `;
+    const prefix = `${trimmed}[${source.id}]${yearNote}`;
+    return {
+      text: `${prefix}[${yearEvidence.source.id}]`,
+      citations: [
+        {
+          sourceId: source.id,
+          at: trimmed.length,
+          ranges: [
+            { start: headerSpan.start, end: headerSpan.end },
+            { start: dataSpan.start, end: dataSpan.end },
+          ],
+        },
+        {
+          sourceId: yearEvidence.source.id,
+          at: prefix.length,
+          ranges: [{ start: yearEvidence.span.start, end: yearEvidence.span.end }],
+        },
+      ],
+      blocked: false as const,
+    };
+  }
+  const ranges = [
+    { start: headerSpan.start, end: headerSpan.end },
+    { start: dataSpan.start, end: dataSpan.end },
+    ...(yearEvidence ? [{ start: yearEvidence.span.start, end: yearEvidence.span.end }] : []),
+  ];
+  return {
+    text: `${body}[${source.id}]`,
+    citations: [{ sourceId: source.id, at: body.length, ranges }],
+    blocked: false as const,
+  };
+}
+
+// Answer unambiguous single-document month-over-month pipe-table differences
+// (both single-row headers and multi-row metric tables), and abstain fast when
+// the entity's month table is missing the asked month column or metric row.
+function monthTableDifference(question: string, sources: Evidence[]) {
+  const q = question.trim();
+  const moreMatch = new RegExp(
+    `^how many (?:more(?: or fewer)?|fewer(?: or more)?|less) ([\\p{L} -]{2,40}?) did ([\\p{L}\\d -]{2,40}?) (?:${MONTH_VERBS}) in (${MONTH_PATTERN}) than (?:in )?(${MONTH_PATTERN})(?:\\s+((?:19|20)\\d\\d))?[?.!]*$`,
+    'iu',
+  ).exec(q);
+  const deltaMatch = !moreMatch ? new RegExp(
+    `^(?:what (?:is|was) the )?(?:difference|change) in ([\\p{L} -]{2,40}?) (?:for|at|of) ([\\p{L}\\d -]{2,40}?) (?:from|between) (${MONTH_PATTERN}) (?:to|and) (${MONTH_PATTERN})(?:\\s+((?:19|20)\\d\\d))?[?.!]*$`,
+    'iu',
+  ).exec(q) : null;
+  const m = moreMatch ?? deltaMatch;
+  if (!m) return;
+  const [, rawMetric, rawEntity, rawFirst, rawSecond, rawYear] = m;
+  // For "X in <target> than <base>", diff = target - base; for "from <base> to <target>", diff = target - base.
+  const [rawTarget, rawBase] = deltaMatch ? [rawSecond, rawFirst] : [rawFirst, rawSecond];
+  const targetMonth = rawTarget.toLowerCase();
+  const baseMonth = rawBase.toLowerCase();
+  if (targetMonth === baseMonth) return;
+  const matchingSources = uniqueEntitySources(rawEntity, sources);
+  if (!matchingSources.length) return;
+  const tables = parseMonthTables(matchingSources);
+  if (!tables.length) return;
+  const yearEvidence = rawYear ? findYearEvidence(rawYear, matchingSources) : undefined;
+  const matches: NonNullable<ReturnType<typeof buildMonthReply>>[] = [];
+  for (const table of tables) {
+    if (TABLE_BLOCK_RE.test(table.source.text)) return;
+    const targetIdx = table.headerNorm.indexOf(targetMonth);
+    const baseIdx = table.headerNorm.indexOf(baseMonth);
+    if (targetIdx < 1 || baseIdx < 1 || targetIdx === baseIdx) continue;
+    if (table.headerNorm.lastIndexOf(targetMonth) !== targetIdx || table.headerNorm.lastIndexOf(baseMonth) !== baseIdx) return;
+    const dataSpan = matchTableRow(table, rawMetric);
+    if (dataSpan === 'ambiguous') return;
+    if (!dataSpan) continue;
+    const values = splitPipe(dataSpan.line);
+    const targetRaw = values[targetIdx].replace(/,/g, '');
+    const baseRaw = values[baseIdx].replace(/,/g, '');
+    if (!/^\d+(?:\.\d+)?$/.test(targetRaw) || !/^\d+(?:\.\d+)?$/.test(baseRaw)) continue;
+    const targetVal = Number(targetRaw);
+    const baseVal = Number(baseRaw);
+    if (!Number.isFinite(targetVal) || !Number.isFinite(baseVal)) continue;
+    const diff = Number((targetVal - baseVal).toPrecision(12));
+    const direction = diff > 0 ? 'more' : diff < 0 ? 'fewer' : 'the same number of';
+    const absDiff = Math.abs(diff);
+    const verbMatch = new RegExp(`\\b(${MONTH_VERBS})\\b`, 'i').exec(q)?.[1].toLowerCase();
+    const pastVerb = verbMatch === 'complete' ? 'completed' : verbMatch === 'process' ? 'processed' : 'recorded';
+    const body = diff === 0
+      ? `${rawEntity.trim()} ${pastVerb} **${targetVal}** ${rawMetric.trim()} in both ${rawTarget} and ${rawBase} (${targetVal} − ${baseVal} = 0) `
+      : `${rawEntity.trim()} ${pastVerb} **${absDiff} ${direction}** ${rawMetric.trim()} in ${rawTarget} than in ${rawBase} (${targetVal} − ${baseVal} = ${diff > 0 ? '+' : ''}${diff}) `;
+    const built = buildMonthReply(body, table.source, table.headerSpan, dataSpan, rawYear, yearEvidence);
+    if (built) matches.push(built);
+  }
+  if (matches.length === 1) return matches[0];
+}
+
+function parseMonthDiffQuestion(q: string) {
+  const moreMatch = new RegExp(
+    `^how many (?:more(?: or fewer)?|fewer(?: or more)?|less) ([\\p{L} -]{2,40}?) did ([\\p{L}\\d -]{2,40}?) (?:${MONTH_VERBS}) in (${MONTH_PATTERN}) than (?:in )?(${MONTH_PATTERN})(?:\\s+((?:19|20)\\d\\d))?[?.!]*$`,
+    'iu',
+  ).exec(q);
+  const deltaMatch = !moreMatch ? new RegExp(
+    `^(?:what (?:is|was) the )?(?:difference|change) in ([\\p{L} -]{2,40}?) (?:for|at|of) ([\\p{L}\\d -]{2,40}?) (?:from|between) (${MONTH_PATTERN}) (?:to|and) (${MONTH_PATTERN})(?:\\s+((?:19|20)\\d\\d))?[?.!]*$`,
+    'iu',
+  ).exec(q) : null;
+  const m = moreMatch ?? deltaMatch;
+  if (!m) return;
+  const [, rawMetric, rawEntity, rawFirst, rawSecond, rawYear] = m;
+  const [rawTarget, rawBase] = deltaMatch ? [rawSecond, rawFirst] : [rawFirst, rawSecond];
+  if (rawTarget.toLowerCase() === rawBase.toLowerCase()) return;
+  return { rawMetric, rawEntity, rawTarget, rawBase, rawYear };
+}
+
+function parseMonthValueQuestion(q: string) {
+  const howMany = new RegExp(
+    `^how many ([\\p{L} -]{2,40}?) did ([\\p{L}\\d -]{2,40}?) (?:${MONTH_VERBS}) in (${MONTH_PATTERN})(?:\\s+((?:19|20)\\d\\d))?[?.!]*$`,
+    'iu',
+  ).exec(q);
+  const whatWere = !howMany ? new RegExp(
+    `^what (?:was|were|is|are) (?:the )?([\\p{L} -]{2,40}?) (?:count |total |figure |value )?(?:for|at|of|in) ([\\p{L}\\d -]{2,40}?) (?:in|during|for) (${MONTH_PATTERN})(?:\\s+((?:19|20)\\d\\d))?[?.!]*$`,
+    'iu',
+  ).exec(q) : null;
+  const m = howMany ?? whatWere;
+  if (!m) return;
+  const [, rawMetric, rawEntity, rawMonth, rawYear] = m;
+  return { rawMetric, rawEntity, rawMonth, rawYear };
+}
+
+// Abstain deterministically when a single-entity month-table question targets a month column
+// or metric row that is absent from that entity's retrieved clean month pipe tables.
+export function missingMonthTableMessage(question: string, sources: Evidence[]): string | undefined {
+  const q = question.trim();
+  const diff = parseMonthDiffQuestion(q);
+  if (diff) {
+    const matchingSources = uniqueEntitySources(diff.rawEntity, sources);
+    if (!matchingSources.length) return;
+    const tables = parseMonthTables(matchingSources);
+    if (!tables.length || tables.some((t) => TABLE_BLOCK_RE.test(t.source.text))) return;
+    const targetMonth = diff.rawTarget.toLowerCase();
+    const baseMonth = diff.rawBase.toLowerCase();
+    const hasBoth = tables.some((t) => t.headerNorm.indexOf(targetMonth) >= 1 && t.headerNorm.indexOf(baseMonth) >= 1);
+    if (!hasBoth) {
+      const missingMonth = !entityMentionsMonth(matchingSources, targetMonth) ? diff.rawTarget
+        : !entityMentionsMonth(matchingSources, baseMonth) ? diff.rawBase : undefined;
+      if (missingMonth) return `The available evidence does not include data for ${missingMonth}.`;
+      return;
+    }
+    const matchedAnyRow = tables.some((t) => t.headerNorm.indexOf(targetMonth) >= 1 && t.headerNorm.indexOf(baseMonth) >= 1 && matchTableRow(t, diff.rawMetric) !== undefined);
+    if (!matchedAnyRow && !entityMentionsMetricOutsideTables(matchingSources, tables, diff.rawMetric)) {
+      return `The available table for ${diff.rawEntity.trim()} does not report ${diff.rawMetric.trim()}.`;
+    }
+    return;
+  }
+  const val = parseMonthValueQuestion(q);
+  if (val) {
+    const matchingSources = uniqueEntitySources(val.rawEntity, sources);
+    if (!matchingSources.length) return;
+    const tables = parseMonthTables(matchingSources);
+    if (!tables.length || tables.some((t) => TABLE_BLOCK_RE.test(t.source.text))) return;
+    const month = val.rawMonth.toLowerCase();
+    const hasMonth = tables.some((t) => t.headerNorm.indexOf(month) >= 1);
+    if (!hasMonth) {
+      if (!entityMentionsMonth(matchingSources, month)) return `The available evidence does not include data for ${val.rawMonth}.`;
+      return;
+    }
+    const matchedAnyRow = tables.some((t) => t.headerNorm.indexOf(month) >= 1 && matchTableRow(t, val.rawMetric) !== undefined);
+    if (!matchedAnyRow && !entityMentionsMetricOutsideTables(matchingSources, tables, val.rawMetric)) {
+      return `The available table for ${val.rawEntity.trim()} does not report ${val.rawMetric.trim()}.`;
+    }
+  }
+}
+
+// Answer unambiguous single-document month pipe-table cell lookups
+// (single-row and multi-row tables), and abstain fast when the asked month column
+// or metric row is absent from the matched entity's table.
+function monthTableValue(question: string, sources: Evidence[]) {
+  const q = question.trim();
+  const howMany = new RegExp(
+    `^how many ([\\p{L} -]{2,40}?) did ([\\p{L}\\d -]{2,40}?) (?:${MONTH_VERBS}) in (${MONTH_PATTERN})(?:\\s+((?:19|20)\\d\\d))?[?.!]*$`,
+    'iu',
+  ).exec(q);
+  const whatWere = !howMany ? new RegExp(
+    `^what (?:was|were|is|are) (?:the )?([\\p{L} -]{2,40}?) (?:count |total |figure |value )?(?:for|at|of|in) ([\\p{L}\\d -]{2,40}?) (?:in|during|for) (${MONTH_PATTERN})(?:\\s+((?:19|20)\\d\\d))?[?.!]*$`,
+    'iu',
+  ).exec(q) : null;
+  const m = howMany ?? whatWere;
+  if (!m) return;
+  const [, rawMetric, rawEntity, rawMonth, rawYear] = m;
+  const month = rawMonth.toLowerCase();
+  const matchingSources = uniqueEntitySources(rawEntity, sources);
+  if (!matchingSources.length) return;
+  const tables = parseMonthTables(matchingSources);
+  if (!tables.length) return;
+  const yearEvidence = rawYear ? findYearEvidence(rawYear, matchingSources) : undefined;
+  const matches: NonNullable<ReturnType<typeof buildMonthReply>>[] = [];
+  for (const table of tables) {
+    if (TABLE_BLOCK_RE.test(table.source.text)) return;
+    const colIdx = table.headerNorm.indexOf(month);
+    if (colIdx < 1) continue;
+    if (table.headerNorm.lastIndexOf(month) !== colIdx) return;
+    const dataSpan = matchTableRow(table, rawMetric);
+    if (dataSpan === 'ambiguous') return;
+    if (!dataSpan) continue;
+    const values = splitPipe(dataSpan.line);
+    const raw = values[colIdx].replace(/,/g, '');
+    if (!/^\d+(?:\.\d+)?$/.test(raw)) continue;
+    const period = rawYear ? `${rawMonth} ${rawYear}` : rawMonth;
+    const verbMatch = new RegExp(`\\b(${MONTH_VERBS})\\b`, 'i').exec(q)?.[1].toLowerCase();
+    const pastVerb = verbMatch === 'complete' ? 'completed' : verbMatch === 'process' ? 'processed' : 'recorded';
+    const body = `${rawEntity.trim()} ${pastVerb} **${values[colIdx]}** ${rawMetric.trim()} in ${period}. `;
+    const built = buildMonthReply(body, table.source, table.headerSpan, dataSpan, rawYear, yearEvidence);
+    if (built) matches.push(built);
+  }
+  if (matches.length === 1) return matches[0];
+}
+
 // Restrict arithmetic to an explicitly named row and two unqualified year
 // columns. An em dash, a footnote, a forecast or an ambiguous unit isn't zero.
 export function periodAnswer(question: string, sources: Evidence[]) {
+  const monthly = monthTableDifference(question, sources) ?? monthTableValue(question, sources);
+  if (monthly) return monthly;
   // Resolve abbreviated spending comparisons only against a unique row
   // in the named issuer's statement. Derive the century from the headers.
   const spend =
@@ -52,6 +410,8 @@ export function periodAnswer(question: string, sources: Evidence[]) {
         .filter((l) => /months ended|year ended/i.test(l))
         .flatMap((l) => l.match(/\b(?:19|20)\d{2}\b/g) ?? []),
     );
+    // Resolve abbreviated fiscal years against the table itself. A fixed century assumption can
+    // silently select the wrong period.
     const resolve = (suffix: string) => [...years].filter((y) => y.endsWith(suffix));
     const a = resolve(start),
       b = resolve(end);
@@ -138,6 +498,8 @@ export function periodAnswer(question: string, sources: Evidence[]) {
           continue;
         }
         for (const year of [a, b]) {
+          // A qualified header such as “Q4 2024” cannot stand in for a full year, even if another
+          // column has the bare year.
           if (header.some((v) => v.includes(year) && v !== year)) {
             uncertain = true;
             continue;
@@ -148,6 +510,8 @@ export function periodAnswer(question: string, sources: Evidence[]) {
             /^([$€£₹]?)(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,6})?)(%| (?:USD|EUR|INR|kg|km|ms))?$/.exec(
               values[column],
             );
+          // Reject repeated year columns and competing unit labels. Selecting the first match
+          // would make the calculation depend on column order.
           if (!m || (m[1] && m[3]) || header.lastIndexOf(year) !== column) {
             uncertain = true;
             continue;
@@ -460,6 +824,8 @@ export function annualComparison(q: string, sources: Evidence[]) {
     (s) => clean(s.text.split('\n')[0]).replace(/,? (inc|corp|ltd)\.?$/, '') === clean(issuer),
   );
   if (!named.length) return;
+  // Resolve each year inside a single filing first. If two filings both supply the same year, the
+  // question alone cannot tell us which version to cite.
   const statements = new Set(named.map((s) => s.recordId));
   const answers = years.map((year) => {
     const found = [...statements]
@@ -667,6 +1033,47 @@ export function quarterlyAnswer(question: string, sources: Evidence[]) {
         },
       ],
     });
+  }
+  if (hits.length === 1) return hits[0];
+}
+
+// A question that names one row and one quarter or month column asks for a single cell. Return that
+// cell with its caption, header and row as evidence instead of repeating the whole table.
+export function tableCell(question: string, sources: Evidence[]) {
+  const q = clean(question).replace(/[?.!]+$/, '').replace(/'s\b/g, '');
+  if (!/^what (?:is|was|were|are) /.test(q) ||
+      /\b(?:and|or|not|except|excluding|without|forecast|projected|total|sum|combined|average|more|less|highest|lowest|change|difference|increase|decrease|growth|percentage|percent|ratio|than|from|between|to)\b|%/.test(q)) return;
+  const padded = ' ' + q + ' ';
+  const names = (label: string) => label.length > 1 && padded.includes(' ' + label + ' ');
+  const hits: { text: string; citations: Citation[] }[] = [];
+  for (const source of sources) {
+    const spans = buildLineSpans(source.text);
+    for (let i = 0; i < spans.length - 2; i++) {
+      if (!row.test(spans[i].line) || !row.test(spans[i + 1].line) || !cells(spans[i + 1].line).every(c => /^:?-{3,}:?$/.test(c))) continue;
+      const top = spans[i];
+      const header = cells(top.line).map(clean);
+      const columns = header.flatMap((label, index) => index && names(label) &&
+        new RegExp('^(?:q[1-4] (?:19|20)\\d\\d|(?:' + MONTH_PATTERN + ')(?: (?:19|20)\\d\\d)?)$').test(label) ? [index] : []);
+      let end = i + 2;
+      while (end < spans.length && row.test(spans[end].line)) end++;
+      const rows = spans.slice(i + 2, end).filter(span => names(clean(cells(span.line)[0])));
+      const caption = spans.slice(0, i).filter(span => span.line.trim()).at(-1);
+      i = end - 1;
+      if (columns.length !== 1 || rows.length !== 1 || header.indexOf(header[columns[0]]) !== header.lastIndexOf(header[columns[0]])) continue;
+      const values = cells(rows[0].line);
+      const label = clean(values[0]);
+      const value = values[columns[0]];
+      if (values.length !== header.length || !/^[$€£₹]?\(?-?\d[\d,]*(?:\.\d+)?\)?%?$/.test(value ?? '')) continue;
+      // Every other word in the question must be explained by the caption or the header.
+      const rest = padded.replace(' ' + label + ' ', ' ').replace(' ' + header[columns[0]] + ' ', ' ').trim().split(' ')
+        .filter(word => !/^(?:what|is|was|were|are|the|a|in|for|of|at|during|value|figure|number)$/.test(word));
+      const context = clean((caption?.line ?? '') + ' ' + header.join(' ')).split(/[^\p{L}\p{N}]+/u);
+      if (rest.some(word => !context.includes(word) && !context.includes(word + 's') && !context.includes(word.replace(/s$/, '')))) continue;
+      const shown = caption && !caption.line.includes('|') ? caption.line.replace(/^#+\s*/, '').replace(/[[\]*_`]/g, '').trim() : '';
+      const text = `${values[0]}, ${cells(top.line)[columns[0]]}: **${value}**${shown ? ` (from “${shown}”)` : ''} `;
+      hits.push({ text: `${text}[${source.id}]`, citations: [{ sourceId: source.id, at: text.length,
+        ranges: [...(shown ? [caption!] : []), top, rows[0]].map(({ start, end: stop }) => ({ start, end: stop })) }] });
+    }
   }
   if (hits.length === 1) return hits[0];
 }

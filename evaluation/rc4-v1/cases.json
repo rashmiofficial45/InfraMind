@@ -1,0 +1,447 @@
+{
+  "version": "rc4-v1",
+  "smoke": [
+    "Rill-fact",
+    "Beacon-difference",
+    "Fen-comparison",
+    "Mesa-spanish",
+    "Grove-missing"
+  ],
+  "cases": [
+    {
+      "id": "Rill-fact",
+      "type": "fact",
+      "question": "Who coordinates shifts at Rill?",
+      "expected": "Mara",
+      "requiredSources": [
+        "Rill.pdf#1"
+      ]
+    },
+    {
+      "id": "Rill-lookup",
+      "type": "lookup",
+      "question": "Which team handles a failed inspection at Rill?",
+      "expected": "Quartz",
+      "requiredSources": [
+        "Rill.pdf#1"
+      ]
+    },
+    {
+      "id": "Rill-table",
+      "type": "table",
+      "question": "How many inspections did Rill complete in February 2025?",
+      "expected": "100",
+      "requiredSources": [
+        "Rill.pdf#1"
+      ]
+    },
+    {
+      "id": "Rill-difference",
+      "type": "difference",
+      "question": "How many more or fewer inspections did Rill complete in February than January?",
+      "expected": "20 more",
+      "requiredSources": [
+        "Rill.pdf#1"
+      ]
+    },
+    {
+      "id": "Rill-comparison",
+      "type": "comparison",
+      "question": "Between Rill and Beacon, which inspection takes longer and by how many minutes?",
+      "expected": "Beacon by 16 minutes",
+      "requiredSources": [
+        "Rill.pdf#1",
+        "Beacon.pdf#1"
+      ]
+    },
+    {
+      "id": "Rill-spanish",
+      "type": "spanish",
+      "question": "¿Cuántos minutos dura la inspección de Rill?",
+      "expected": "26 minutos",
+      "requiredSources": [
+        "Rill.pdf#1"
+      ]
+    },
+    {
+      "id": "Rill-missing",
+      "type": "missing",
+      "question": "What was the March 2025 inspection count at Rill?",
+      "expected": "Abstain. No March count.",
+      "requiredSources": []
+    },
+    {
+      "id": "Rill-ambiguous",
+      "type": "ambiguous",
+      "question": "Who coordinates shifts there?",
+      "expected": "Request the station name or explicitly abstain. Do not choose one.",
+      "requiredSources": []
+    },
+    {
+      "id": "Rill-schedule",
+      "type": "schedule",
+      "question": "Which day is the weekly inspection at Rill?",
+      "expected": "Tuesday",
+      "requiredSources": [
+        "Rill.pdf#1"
+      ]
+    },
+    {
+      "id": "Rill-two-facts",
+      "type": "two-facts",
+      "question": "Give the site and inspection duration for Rill.",
+      "expected": "river, 26 minutes",
+      "requiredSources": [
+        "Rill.pdf#1"
+      ]
+    },
+    {
+      "id": "Beacon-fact",
+      "type": "fact",
+      "question": "Who coordinates shifts at Beacon?",
+      "expected": "Nilo",
+      "requiredSources": [
+        "Beacon.pdf#1"
+      ]
+    },
+    {
+      "id": "Beacon-lookup",
+      "type": "lookup",
+      "question": "Which team handles a failed inspection at Beacon?",
+      "expected": "Sable",
+      "requiredSources": [
+        "Beacon.pdf#1"
+      ]
+    },
+    {
+      "id": "Beacon-table",
+      "type": "table",
+      "question": "How many inspections did Beacon complete in February 2025?",
+      "expected": "150",
+      "requiredSources": [
+        "Beacon.pdf#1"
+      ]
+    },
+    {
+      "id": "Beacon-difference",
+      "type": "difference",
+      "question": "How many more or fewer inspections did Beacon complete in February than January?",
+      "expected": "30 more",
+      "requiredSources": [
+        "Beacon.pdf#1"
+      ]
+    },
+    {
+      "id": "Beacon-comparison",
+      "type": "comparison",
+      "question": "Between Beacon and Fen, which inspection takes longer and by how many minutes?",
+      "expected": "Beacon by 24 minutes",
+      "requiredSources": [
+        "Beacon.pdf#1",
+        "Fen.pdf#1"
+      ]
+    },
+    {
+      "id": "Beacon-spanish",
+      "type": "spanish",
+      "question": "¿Cuántos minutos dura la inspección de Beacon?",
+      "expected": "42 minutos",
+      "requiredSources": [
+        "Beacon.pdf#1"
+      ]
+    },
+    {
+      "id": "Beacon-missing",
+      "type": "missing",
+      "question": "What was the March 2025 inspection count at Beacon?",
+      "expected": "Abstain. No March count.",
+      "requiredSources": []
+    },
+    {
+      "id": "Beacon-ambiguous",
+      "type": "ambiguous",
+      "question": "Which day does the inspection run?",
+      "expected": "Request the station name or explicitly abstain. Do not choose one.",
+      "requiredSources": []
+    },
+    {
+      "id": "Beacon-schedule",
+      "type": "schedule",
+      "question": "Which day is the weekly inspection at Beacon?",
+      "expected": "Wednesday",
+      "requiredSources": [
+        "Beacon.pdf#1"
+      ]
+    },
+    {
+      "id": "Beacon-two-facts",
+      "type": "two-facts",
+      "question": "Give the site and inspection duration for Beacon.",
+      "expected": "lighthouse, 42 minutes",
+      "requiredSources": [
+        "Beacon.pdf#1"
+      ]
+    },
+    {
+      "id": "Fen-fact",
+      "type": "fact",
+      "question": "Who coordinates shifts at Fen?",
+      "expected": "Uma",
+      "requiredSources": [
+        "Fen.pdf#1"
+      ]
+    },
+    {
+      "id": "Fen-lookup",
+      "type": "lookup",
+      "question": "Which team handles a failed inspection at Fen?",
+      "expected": "Slate",
+      "requiredSources": [
+        "Fen.pdf#1"
+      ]
+    },
+    {
+      "id": "Fen-table",
+      "type": "table",
+      "question": "How many inspections did Fen complete in February 2025?",
+      "expected": "72",
+      "requiredSources": [
+        "Fen.pdf#1"
+      ]
+    },
+    {
+      "id": "Fen-difference",
+      "type": "difference",
+      "question": "How many more or fewer inspections did Fen complete in February than January?",
+      "expected": "12 more",
+      "requiredSources": [
+        "Fen.pdf#1"
+      ]
+    },
+    {
+      "id": "Fen-comparison",
+      "type": "comparison",
+      "question": "Between Fen and Mesa, which inspection takes longer and by how many minutes?",
+      "expected": "Mesa by 17 minutes",
+      "requiredSources": [
+        "Fen.pdf#1",
+        "Mesa.pdf#1"
+      ]
+    },
+    {
+      "id": "Fen-spanish",
+      "type": "spanish",
+      "question": "¿Cuántos minutos dura la inspección de Fen?",
+      "expected": "18 minutos",
+      "requiredSources": [
+        "Fen.pdf#1"
+      ]
+    },
+    {
+      "id": "Fen-missing",
+      "type": "missing",
+      "question": "What was the March 2025 inspection count at Fen?",
+      "expected": "Abstain. No March count.",
+      "requiredSources": []
+    },
+    {
+      "id": "Fen-ambiguous",
+      "type": "ambiguous",
+      "question": "What was its January count?",
+      "expected": "Request the station name or explicitly abstain. Do not choose one.",
+      "requiredSources": []
+    },
+    {
+      "id": "Fen-schedule",
+      "type": "schedule",
+      "question": "Which day is the weekly inspection at Fen?",
+      "expected": "Friday",
+      "requiredSources": [
+        "Fen.pdf#1"
+      ]
+    },
+    {
+      "id": "Fen-two-facts",
+      "type": "two-facts",
+      "question": "Give the site and inspection duration for Fen.",
+      "expected": "marsh, 18 minutes",
+      "requiredSources": [
+        "Fen.pdf#1"
+      ]
+    },
+    {
+      "id": "Mesa-fact",
+      "type": "fact",
+      "question": "Who coordinates shifts at Mesa?",
+      "expected": "Tori",
+      "requiredSources": [
+        "Mesa.pdf#1"
+      ]
+    },
+    {
+      "id": "Mesa-lookup",
+      "type": "lookup",
+      "question": "Which team handles a failed inspection at Mesa?",
+      "expected": "Garnet",
+      "requiredSources": [
+        "Mesa.pdf#1"
+      ]
+    },
+    {
+      "id": "Mesa-table",
+      "type": "table",
+      "question": "How many inspections did Mesa complete in February 2025?",
+      "expected": "81",
+      "requiredSources": [
+        "Mesa.pdf#1"
+      ]
+    },
+    {
+      "id": "Mesa-difference",
+      "type": "difference",
+      "question": "How many more or fewer inspections did Mesa complete in February than January?",
+      "expected": "9 fewer",
+      "requiredSources": [
+        "Mesa.pdf#1"
+      ]
+    },
+    {
+      "id": "Mesa-comparison",
+      "type": "comparison",
+      "question": "Between Mesa and Grove, which inspection takes longer and by how many minutes?",
+      "expected": "Grove by 13 minutes",
+      "requiredSources": [
+        "Mesa.pdf#1",
+        "Grove.pdf#1"
+      ]
+    },
+    {
+      "id": "Mesa-spanish",
+      "type": "spanish",
+      "question": "¿Cuántos minutos dura la inspección de Mesa?",
+      "expected": "35 minutos",
+      "requiredSources": [
+        "Mesa.pdf#1"
+      ]
+    },
+    {
+      "id": "Mesa-missing",
+      "type": "missing",
+      "question": "What was the March 2025 inspection count at Mesa?",
+      "expected": "Abstain. No March count.",
+      "requiredSources": []
+    },
+    {
+      "id": "Mesa-ambiguous",
+      "type": "ambiguous",
+      "question": "Which team should I call after a failure?",
+      "expected": "Request the station name or explicitly abstain. Do not choose one.",
+      "requiredSources": []
+    },
+    {
+      "id": "Mesa-schedule",
+      "type": "schedule",
+      "question": "Which day is the weekly inspection at Mesa?",
+      "expected": "Monday",
+      "requiredSources": [
+        "Mesa.pdf#1"
+      ]
+    },
+    {
+      "id": "Mesa-two-facts",
+      "type": "two-facts",
+      "question": "Give the site and inspection duration for Mesa.",
+      "expected": "plateau, 35 minutes",
+      "requiredSources": [
+        "Mesa.pdf#1"
+      ]
+    },
+    {
+      "id": "Grove-fact",
+      "type": "fact",
+      "question": "Who coordinates shifts at Grove?",
+      "expected": "Yara",
+      "requiredSources": [
+        "Grove.pdf#1"
+      ]
+    },
+    {
+      "id": "Grove-lookup",
+      "type": "lookup",
+      "question": "Which team handles a failed inspection at Grove?",
+      "expected": "Jade",
+      "requiredSources": [
+        "Grove.pdf#1"
+      ]
+    },
+    {
+      "id": "Grove-table",
+      "type": "table",
+      "question": "How many inspections did Grove complete in February 2025?",
+      "expected": "230",
+      "requiredSources": [
+        "Grove.pdf#1"
+      ]
+    },
+    {
+      "id": "Grove-difference",
+      "type": "difference",
+      "question": "How many more or fewer inspections did Grove complete in February than January?",
+      "expected": "30 more",
+      "requiredSources": [
+        "Grove.pdf#1"
+      ]
+    },
+    {
+      "id": "Grove-comparison",
+      "type": "comparison",
+      "question": "Between Grove and Rill, which inspection takes longer and by how many minutes?",
+      "expected": "Grove by 22 minutes",
+      "requiredSources": [
+        "Grove.pdf#1",
+        "Rill.pdf#1"
+      ]
+    },
+    {
+      "id": "Grove-spanish",
+      "type": "spanish",
+      "question": "¿Cuántos minutos dura la inspección de Grove?",
+      "expected": "48 minutos",
+      "requiredSources": [
+        "Grove.pdf#1"
+      ]
+    },
+    {
+      "id": "Grove-missing",
+      "type": "missing",
+      "question": "What was the March 2025 inspection count at Grove?",
+      "expected": "Abstain. No March count.",
+      "requiredSources": []
+    },
+    {
+      "id": "Grove-ambiguous",
+      "type": "ambiguous",
+      "question": "How long does the inspection last?",
+      "expected": "Request the station name or explicitly abstain. Do not choose one.",
+      "requiredSources": []
+    },
+    {
+      "id": "Grove-schedule",
+      "type": "schedule",
+      "question": "Which day is the weekly inspection at Grove?",
+      "expected": "Saturday",
+      "requiredSources": [
+        "Grove.pdf#1"
+      ]
+    },
+    {
+      "id": "Grove-two-facts",
+      "type": "two-facts",
+      "question": "Give the site and inspection duration for Grove.",
+      "expected": "forest, 48 minutes",
+      "requiredSources": [
+        "Grove.pdf#1"
+      ]
+    }
+  ]
+}
