@@ -20,8 +20,18 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      redis-queue:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping | grep -q PONG"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       INFRAMIND_TEST_MONGODB_URI: mongodb://127.0.0.1:27017/
+      INFRAMIND_TEST_REDIS_QUEUE_URL: redis://127.0.0.1:6379/0
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -45,6 +55,11 @@ jobs:
       - run: npm ci
       - run: npm audit --audit-level high
       - run: npm run typecheck
+      # Service containers start with default settings, so apply the production queue policy here.
+      - name: Configure queue Redis like production
+        run: >-
+          docker exec "${{ job.services.redis-queue.id }}" redis-cli config set
+          maxmemory 48mb maxmemory-policy noeviction appendonly yes appendfsync everysec
       - name: Test API, answer grounding and workspace isolation
         run: npm test
       - run: npm run build
