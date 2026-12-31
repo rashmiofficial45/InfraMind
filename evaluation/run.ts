@@ -22,6 +22,8 @@ const start = performance.now();
 const questions = cases.map(item => contextualQuery(item.question, item.previous));
 const variant = process.env.EVAL_VARIANT || 'retrieval';
 const chunkWords = Number(process.env.EVAL_CHUNK_WORDS ?? 180);
+// Expanded fixtures mention other services by name so retrieval must distinguish a passing
+// reference from the runbook that actually answers the question.
 const documents = [...corpus, injectedCorpusDocument].map(doc => ({ ...doc,
   text: process.env.EVAL_EXPANDED === '1'
     ? [doc.text, ...corpus.filter(other => other.id !== doc.id).slice(0, 3).map(other =>
@@ -38,6 +40,8 @@ async function vectors(input: string[]) {
   return result;
 }
 
+// Reuse the same vectors across strategies and thresholds. Ranking latency below excludes model
+// startup and embedding work.
 const embedded = await vectors(bare.map(doc => doc.text));
 const passages: Passage[] = bare.map((doc, i) => ({ ...doc, embedding: embedded[i] }));
 const queryVectors = await vectors(questions);
@@ -51,6 +55,8 @@ const retrieval = strategies.flatMap(strategy => experiment.map(relevance => {
     const found = needsClarification(questions[i]) ? []
       : rank(questions[i], queryVectors[i], passages, config.topK, strategy, relevance);
     const latencyMs = performance.now() - before;
+    // The reference labels identify documents. Multiple chunks from the same document occupy
+    // retrieval slots but count once when scoring the returned documents.
     const ids = [...new Set(found.map(source => source.recordId))];
     const first = ids.findIndex(id => item.expected.includes(id));
     return { id: item.id, category: item.category, split: item.split, expected: item.expected, found: ids,
@@ -59,6 +65,8 @@ const retrieval = strategies.flatMap(strategy => experiment.map(relevance => {
   });
   return { strategy, relevance, results, splits: Object.fromEntries(['calibration', 'held-out'].map(split => {
     const rows = results.filter(item => item.split === split);
+    // Cases without an expected document test rejection. Report them separately so an empty result
+    // cannot inflate recall.
     const answerable = rows.filter(row => row.recall !== null);
     const negative = rows.filter(row => row.recall === null);
     return [split, { cases: rows.length, recallAtK: average(answerable.map(row => row.recall!)),
@@ -106,6 +114,8 @@ if (generationIds.size) for (const [i, item] of cases.entries()) {
       const checked = mode === 'candidate' && proposal ? readLineSelection(proposal, lines, sources) : null;
       if (checked?.state === 'invalid') error = 'Invalid grounded response';
       const answer = mode === 'candidate' ? checked?.text ?? null : proposal.trim() || null;
+      // This metric checks bracketed numbers against expected document IDs. A matching document
+      // alone cannot establish that its passage supports the surrounding claim.
       const refs = [...(answer || '').matchAll(/\[(\d+)\]/g)].map(ref => sources.find(source => source.id === Number(ref[1])));
       generation.push({ id: item.id, mode, temperature, expected: item.expected, answer, error,
         ...(process.env.EVAL_DEBUG === '1' ? { proposal } : {}),
@@ -124,6 +134,8 @@ const report = { version: 1, generatedAt: new Date().toISOString(), hardware: {
 }, settings: { model: config.chat, embedding: config.embed, context: config.context, maxTokens: config.maxTokens,
   topK: config.topK, keepAlive: config.keepAlive, chunkWords, expandedCorpus: process.env.EVAL_EXPANDED === '1', reuseQueryEmbeddings: process.env.EVAL_REUSE_QUERY_EMBEDDINGS === '1' },
   caseCount: cases.length, retrieval, generation, generationSummary: Object.fromEntries(['baseline', 'candidate'].map(mode => {
+    // A failed request also has no answer. Exclude it from abstention scoring and retain it in the
+    // per-case results so a timeout cannot earn credit for refusing to answer.
     const rows = generation.filter(row => row.mode === mode && !row.error);
     return [mode, { evaluated: rows.length,
       answerableCoverage: average(rows.filter(row => row.expected.length).map(row => Number(Boolean(row.answer)))),
