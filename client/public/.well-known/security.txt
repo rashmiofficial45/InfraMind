@@ -1,0 +1,4 @@
+Contact: https://github.com/rashmiofficial45/InfraMind/security/advisories
+Canonical: https://inframind.rashmiranjanparija.in/.well-known/security.txt
+Expires: 2027-12-29T00:00:00.000Z
+Preferred-Languages: en

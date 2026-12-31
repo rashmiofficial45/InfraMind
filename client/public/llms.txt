@@ -1,0 +1,12 @@
+# InfraMind
+
+> Grounded document Q&A and runbook comparison with offset-verified inline citations, deterministic table calculations, and private Spaces powered by self-hosted Qwen models.
+
+## Public Pages
+- [Home & Guest Demo](https://inframind.rashmiranjanparija.in/): Try preset questions over synthetic runbooks with live citation inspection and execution timing details.
+- [Privacy Notice](https://inframind.rashmiranjanparija.in/privacy): Data handling, Clerk authentication, MongoDB retention, and self-hosted Oracle Cloud processing details.
+- [Personal Workspace](https://inframind.rashmiranjanparija.in/dashboard): Sign in to create private Spaces, upload PDF/Markdown/TXT/CSV/LOG/JSON files, and ask cited questions.
+
+## Documentation
+- [GitHub Repository](https://github.com/rashmiofficial45/InfraMind)
+- [Case Study & Benchmark Evidence](https://www.rashmiranjanparija.in/case-studies/inframind)
