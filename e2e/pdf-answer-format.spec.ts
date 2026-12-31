@@ -80,12 +80,13 @@ async function expectFormat(answer: Locator, example: Example) {
       await expect(answer.getByRole('checkbox', { name: /Check the expiry date/ })).toBeDisabled();
       break;
     case 'bullets':
-      await expect(answer.locator('ul > li')).toHaveText(['Provide the log class.', 'Provide the project key.', 'Provide the time window.']);
+      await expect(answer.locator('ul > li')).toHaveText(['Provide the log class.', 'Provide the project key.', /^Provide the time window\.\s/]);
+      await expect(answer.locator('ul > li').last().getByRole('button', { name: /^Source 1/ })).toBeVisible();
       await expect(answer.locator('ol')).toHaveCount(0);
       break;
     case 'numbered':
       await expect(answer.locator('ol > li')).toHaveText([
-        'Open the message-lag dashboard.', 'Compare the current and scheduled worker counts.', 'Record the oldest message timestamp.',
+        'Open the message-lag dashboard.', 'Compare the current and scheduled worker counts.', /^Record the oldest message timestamp\.\s/,
       ]);
       break;
     case 'code':
@@ -152,7 +153,10 @@ test('grounded tables, task lists, numbered and bullet lists, and code retain th
       const citation = answer.getByRole('button', { name: `Source ${source.id}: ${source.title}, page ${source.page}` });
       await citation.press('Enter');
       const evidence = page.locator('.evidence-text');
-      await expect(evidence).toContainText(`Source ${source.id} · Page ${source.page} · Chunk ${source.part}`);
+      await expect(evidence.getByRole('heading', { name: `Source ${source.id}` })).toBeVisible();
+      await expect(evidence.getByText(`Page ${source.page}`, { exact: true })).toBeVisible();
+      await expect(evidence.getByRole('heading', { name: source.title, exact: true }).first()).toBeVisible();
+      await expect(evidence.locator('.score-list')).toBeHidden();
       await expect(evidence).toHaveAttribute('data-passage-id', source.passageId!);
       await expect(evidence).toContainText(example.marker);
       await expect(evidence.getByText('Unselected background.')).toBeHidden();
@@ -172,10 +176,13 @@ test('grounded tables, task lists, numbered and bullet lists, and code retain th
   const tableExample = examples[0];
   await answerFor(tableExample.question).getByRole('button', { name: `Source 1: ${tableExample.title}, page 2` }).press('Enter');
   const evidence = page.locator('.evidence-text');
-  await expect(evidence).toContainText('Source 1 · Page 2 · Chunk 1');
+  await expect(evidence.getByText('Page 2', { exact: true })).toBeVisible();
   await expect(evidence.getByRole('table').getByRole('cell', { name: 'alder-site-9' })).toBeVisible();
-  await evidence.getByText('Full retrieved passage').click();
+  await evidence.getByText('Full passage').click();
   await expect(evidence.getByText('Unselected background.')).toBeVisible();
+  await evidence.getByText('Match details').click();
+  await expect(evidence.locator('.score-list dd').first()).toHaveText('1');
+  await expect(evidence.locator('.score-list')).toBeInViewport();
 });
 
 test('stopping Copilot preserves the question and allows a clean retry', async ({ page }) => {
