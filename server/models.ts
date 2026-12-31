@@ -149,6 +149,7 @@ const turnSchema = new Schema({
   sources: [evidenceSchema],
   citations: { type: [citationSchema], default: undefined },
   state: { type: String, required: true, enum: ['answered', 'partial', 'abstained', 'insufficient', 'general'] },
+  refused: Boolean,
 }, { _id: false });
 
 const conversationSchema = new Schema({

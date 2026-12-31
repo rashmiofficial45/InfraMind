@@ -32,8 +32,8 @@ export function conversationMarkdown(title: string, turns: Turn[], structured?: 
   const heading = '# ' + (title.trim() || 'InfraMind conversation');
   const body = turns.map((turn, i) => {
     const meta = turn.execution
-      ? `_${turn.state} · ${(turn.execution.elapsedMs / 1000).toFixed(2)} s · ${turn.execution.evidenceCount} candidates${turn.execution.model ? ' · ' + turn.execution.model : ''}_`
-      : `_${turn.state}_`;
+      ? `_${turn.refused ? 'declined' : turn.state} · ${(turn.execution.elapsedMs / 1000).toFixed(2)} s · ${turn.execution.evidenceCount} candidates${turn.execution.model ? ' · ' + turn.execution.model : ''}_`
+      : `_${turn.refused ? 'declined' : turn.state}_`;
     const heading = structured ? `# 💬 ${turn.question.replace(/\s+/g, ' ').trim()}` : `## ${i + 1}. ${turn.question}`;
     return `${heading}\n\n${meta}\n\n${structured?.[i] ?? answerMarkdown(turn)}`;
   }).join('\n\n---\n\n');

@@ -54,7 +54,8 @@ function executionSummaryLabel(turn: Turn | LiveDraft) {
   // Token counts and exact timings stay inside the details.
   const secs = (ex.elapsedMs / 1000).toFixed(ex.elapsedMs < 10_000 ? 1 : 0) + ' s';
   const stateLabel = 'state' in turn
-    ? turn.state === 'abstained' ? 'Insufficient evidence'
+    ? turn.refused ? 'Request declined'
+      : turn.state === 'abstained' ? 'Insufficient evidence'
       : turn.state === 'partial' ? 'Partial match'
       : turn.state === 'general' ? 'General reply'
       : ex.model ? 'Verified' : 'Fast path'
@@ -368,22 +369,6 @@ export function Copilot({ accountId, health, handoff, active, initialQuestion = 
   }, [savedDrafts, space?._id, id, question, fileId, loadingHistory, initialChatId]);
 
   useEffect(() => {
-    const onFilesChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ spaceId?: string; deletedIds?: string[] } | undefined>).detail;
-      if (!detail?.deletedIds?.length) return;
-      if (detail.spaceId && detail.spaceId !== spaceIdRef.current) return;
-      for (const deletedId of detail.deletedIds) {
-        savedDrafts.clearDeletedFileFromEmptyDrafts(deletedId, spaceIdRef.current);
-        if (fileIdRef.current === deletedId && !questionRef.current.trim()) {
-          setFileId('');
-        }
-      }
-    };
-    window.addEventListener('inframind:space-files-changed', onFilesChanged);
-    return () => window.removeEventListener('inframind:space-files-changed', onFilesChanged);
-  }, [savedDrafts]);
-
-  useEffect(() => {
     if (!accountId) return;
     return subscribeSync(accountId, event => {
       if (event.kind !== 'conversation' || !event.conversationId || event.conversationId !== activeIdRef.current) return;
@@ -617,10 +602,11 @@ export function Copilot({ accountId, health, handoff, active, initialQuestion = 
               location.replace(chatHash(!visitor, space?._id, event.conversationId));
             }
           }
-          setTurns(current => [...current, { ...pending, askedAt: event.askedAt ?? pending.askedAt, tool: event.tool, scopedFile: event.scopedFile, execution: event.execution, answer: event.answer, state: event.state,
+          setTurns(current => [...current, { ...pending, askedAt: event.askedAt ?? pending.askedAt, tool: event.tool, scopedFile: event.scopedFile, execution: event.execution, answer: event.answer, state: event.state, refused: event.refused,
             sources: event.sources ?? pending.sources, citations: event.citations ?? pending.citations }]);
           setIncident(null);
-          setNotice(event.state === 'abstained' ? 'Copilot abstained because the evidence was insufficient.'
+          setNotice(event.refused ? 'Copilot declined to follow instructions as commands.'
+            : event.state === 'abstained' ? 'Copilot abstained because the evidence was insufficient.'
             : event.state === 'partial' ? 'Partial answer saved.' : 'Answer saved.');
           setRevision(value => value + 1);
           return;

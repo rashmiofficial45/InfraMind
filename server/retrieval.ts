@@ -251,13 +251,14 @@ export class Retrieval {
       if (!selected.has(key)) selected.set(key, passage);
     }
     const shortlist = [...selected.values()].slice(0, this.topK);
-    // For single-document named queries against a small split document (e.g., prose part + table part
-    // on the same page), append missing sibling chunks already in memory so deterministic checks and
-    // table guards see the complete document without displacing any existing hit.
-    if (spaceId && !fileId && strategy === 'hybrid' && !/\b(?:compare|contrast|versus|vs|between|both)\b/i.test(query)) {
+    // For single-document queries (one named file, or the tagged file) against a small split document
+    // (e.g., prose part + table part on the same page), append missing sibling chunks already in memory
+    // so deterministic checks and table guards see the complete document without displacing any hit.
+    if (spaceId && strategy === 'hybrid' && (fileId || !/\b(?:compare|contrast|versus|vs|between|both)\b/i.test(query))) {
       const genericTitle = /^(?:guide|manual|policy|overview|notes|procedure|runbook|checklist|report|system|service|server|summary|index|readme|table|status)$/i;
-      const namedRecords = new Set<string>();
-      for (const passage of passages) {
+      // A tag already names the only searched file.
+      const namedRecords = new Set<string>(fileId ? [fileId] : []);
+      if (!fileId) for (const passage of passages) {
         const name = passage.title.replace(/\.[^.]+$/, '').trim();
         if (/^[A-Z][a-z]{2,}$/.test(name) && !genericTitle.test(name) && new RegExp(`\\b${name}\\b`).test(query)) {
           namedRecords.add(passage.recordId);

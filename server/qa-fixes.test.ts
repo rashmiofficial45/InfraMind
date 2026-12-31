@@ -134,11 +134,10 @@ test('draft store handles deleted files safely and survives malformed or restric
   store.set(textWithTag, { text: 'Do not silently broaden this', fileId: FILE_1 });
   store.set(otherSpaceEmpty, { text: '', fileId: FILE_1 });
 
-  const cleared = store.clearDeletedFileFromEmptyDrafts(FILE_1, SPACE_A);
-  assert.deepEqual(cleared, [emptyWithTag]);
-  assert.equal(store.get(emptyWithTag), undefined);
-  assert.equal(store.get(textWithTag)?.fileId, FILE_1, 'non-empty draft stays locked for user resolution');
-  assert.equal(store.get(otherSpaceEmpty)?.fileId, FILE_1, 'other space unaffected');
+  // A tag stays until the reader removes it, with or without text. The composer blocks sending while
+  // its file is missing, so the next question cannot silently search every file.
+  const reloaded = createDraftStore('acct-1', storage);
+  for (const key of [emptyWithTag, textWithTag, otherSpaceEmpty]) assert.equal(reloaded.get(key)?.fileId, FILE_1);
 
   // Malformed JSON and invalid fields are ignored safely.
   storage.setItem('inframind-chat-drafts-v1:bad', '{not-json');
