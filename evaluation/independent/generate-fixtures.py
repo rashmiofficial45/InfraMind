@@ -20,6 +20,7 @@ def fixture_pdf(doc_id, pagesize=(612, 792)):
     doc = DOCUMENTS[doc_id]
     target = ROOT / doc["file"]
     target.parent.mkdir(exist_ok=True)
+    # Keep timestamps and document IDs stable so regenerated fixtures can be compared by hash.
     pdf = Canvas(str(target), pagesize=pagesize, invariant=1)
     pdf.setTitle(doc["title"])
     pdf.setAuthor("InfraMind synthetic evaluation corpus")
@@ -67,6 +68,8 @@ def cohort_columns():
 
 
 def fjord_scan():
+    # Rasterize every line, including the heading. A hidden text layer would let extraction
+    # pass this case without exercising OCR.
     pdf, lines = fixture_pdf("scan", (612, 520))
     image = Image.new("L", (1600, 1170), 255)
     draw = ImageDraw.Draw(image)
