@@ -258,16 +258,14 @@
   filter: brightness(0.64) saturate(0.84) contrast(1.08);
 }
 @supports (animation-timeline: scroll()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .im-hero-backdrop img {
-      animation: im-hero-parallax linear both;
-      animation-timeline: scroll(root block);
-      animation-range: 0px 960px;
-    }
-    @keyframes im-hero-parallax {
-      from { transform: scale(1.04) translate3d(0, 0, 0); }
-      to { transform: scale(1.06) translate3d(0, -6%, 0); }
-    }
+  .im-hero-backdrop img {
+    animation: im-hero-parallax linear both;
+    animation-timeline: scroll(root block);
+    animation-range: 0px 960px;
+  }
+  @keyframes im-hero-parallax {
+    from { transform: scale(1.04) translate3d(0, 0, 0); }
+    to { transform: scale(1.06) translate3d(0, -6%, 0); }
   }
 }
 .im-hero-scrim {
@@ -550,28 +548,26 @@
   z-index: 2;
 }
 @supports (animation-timeline: scroll()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .im-hero-window {
-      transform-origin: center top;
-      animation: im-window-settle linear both;
-      animation-timeline: scroll(root block);
-      animation-range: 0px 460px;
-    }
-    @keyframes im-window-settle {
-      from { transform: translate3d(0, 26px, 0) scale(0.955); }
-      to { transform: translate3d(0, 0, 0) scale(1); }
-    }
+  .im-hero-window {
+    transform-origin: center top;
+    animation: im-window-settle linear both;
+    animation-timeline: scroll(root block);
+    animation-range: 0px 460px;
+  }
+  @keyframes im-window-settle {
+    from { transform: translate3d(0, 26px, 0) scale(0.955); }
+    to { transform: translate3d(0, 0, 0) scale(1); }
+  }
 
-    .im-preview {
-      transform-origin: center top;
-      animation: im-preview-glide linear both;
-      animation-timeline: view(block);
-      animation-range: entry 0% cover 38%;
-    }
-    @keyframes im-preview-glide {
-      from { opacity: 0.92; transform: translate3d(0, 30px, 0) scale(0.96); }
-      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-    }
+  .im-preview {
+    transform-origin: center top;
+    animation: im-preview-glide linear both;
+    animation-timeline: view(block);
+    animation-range: entry 0% cover 38%;
+  }
+  @keyframes im-preview-glide {
+    from { opacity: 0.92; transform: translate3d(0, 30px, 0) scale(0.96); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
   }
 }
 
@@ -630,17 +626,15 @@
   max-width: 60ch;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .im-reveal {
-    opacity: 0;
-    transform: translate3d(0, 22px, 0) scale(0.99);
-    transition: opacity 520ms var(--ease-out), transform 560ms var(--ease-out);
-    transition-delay: calc(var(--i, 0) * 55ms);
-  }
-  .im-reveal.is-inview {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
+.im-reveal {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0) scale(0.99);
+  transition: opacity 520ms var(--ease-out), transform 560ms var(--ease-out);
+  transition-delay: calc(var(--i, 0) * 55ms);
+}
+.im-reveal.is-inview {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
 }
 
 /* ==========================================================================
@@ -1816,13 +1810,11 @@
 }
 .im-bento-accent .im-delta-row:first-child .im-delta-bar { background: var(--sub); }
 
-@media (prefers-reduced-motion: no-preference) {
-  .im-bento-card.is-inview .im-delta-bar {
-    animation: im-fill 850ms var(--ease-out) calc(160ms + var(--row) * 105ms) backwards;
-  }
-  .im-bento-card.is-inview :is(.im-stat-value, .im-delta-value) {
-    animation: im-rise 540ms var(--ease-out) calc(110ms + var(--row, 0) * 105ms) backwards;
-  }
+.im-bento-card.is-inview .im-delta-bar {
+  animation: im-fill 850ms var(--ease-out) calc(160ms + var(--row) * 105ms) backwards;
+}
+.im-bento-card.is-inview :is(.im-stat-value, .im-delta-value) {
+  animation: im-rise 540ms var(--ease-out) calc(110ms + var(--row, 0) * 105ms) backwards;
 }
 @keyframes im-fill { from { transform: scaleX(0); } }
 @keyframes im-rise { from { opacity: 0; transform: translateY(12px); } }
@@ -2560,11 +2552,8 @@
   .im-rail > div { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Reduced motion */
+/* Reduced motion (scroll animations stay active unless paused with the toggle) */
 @media (prefers-reduced-motion: reduce) {
-  .im-reveal,
-  .im-hero-window,
-  .im-preview,
   .im-enter-lead,
   .im-enter-sub,
   .im-enter-cta,
@@ -2755,29 +2744,23 @@
 .trace-hero-inner.trace-fade-swap {
   display: flex;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .trace-fade-swap {
-    animation: trace-fade-in 320ms var(--ease-out) both;
-  }
-  @keyframes trace-fade-in {
-    from { opacity: 0; transform: translate3d(0, 4px, 0); }
-    to { opacity: 1; transform: translate3d(0, 0, 0); }
-  }
-  .trace-description {
-    transition: grid-template-rows 360ms var(--ease-out), opacity 300ms ease, margin 360ms var(--ease-out);
-  }
-  .trace-step-head {
-    transition: color 260ms ease;
-  }
-  .trace-step-num {
-    transition: color 260ms ease, opacity 260ms ease;
-  }
+.trace-fade-swap {
+  animation: trace-fade-in 320ms var(--ease-out) both;
+}
+@keyframes trace-fade-in {
+  from { opacity: 0; transform: translate3d(0, 4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.trace-description {
+  transition: grid-template-rows 360ms var(--ease-out), opacity 300ms ease, margin 360ms var(--ease-out);
+}
+.trace-step-head {
+  transition: color 260ms ease;
+}
+.trace-step-num {
+  transition: color 260ms ease, opacity 260ms ease;
 }
 @media (max-width: 900px) { .trace-stage { max-width: min(100%, 39svh); } }
-@media (prefers-reduced-motion: reduce) and (min-height: 680px) {
-  #how-it-works { height: 260svh; }
-  .trace-step[aria-pressed=true] .trace-step-track i { transform: scaleX(1); }
-}
 @media (max-height: 679px) {
   .im-story-sticky { min-height: 0; }
   .trace-step[aria-pressed=true] .trace-step-track i { transform: scaleX(1); }

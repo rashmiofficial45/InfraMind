@@ -213,17 +213,7 @@ export function useScrollReveal(rootRef: RefObject<HTMLElement | null>) {
 
     if (targets.length === 0) return;
 
-    let reducedMotion = false;
-    try {
-      reducedMotion =
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    } catch {
-      reducedMotion = false;
-    }
-
-    if (reducedMotion || typeof IntersectionObserver === 'undefined') {
+    if (typeof IntersectionObserver === 'undefined') {
       markInView(targets);
       return;
     }
@@ -287,20 +277,8 @@ function useBenchmarkWheel() {
   const [wheel, setWheel] = useState(() => {
     if (['127.0.0.1', 'localhost'].includes(location.hostname) &&
         new URLSearchParams(location.search).get('preview') === 'wheel') return true;
-    const choice = savedPreferences.getItem('inframind-benchmark-view');
-    if (choice) return choice === 'wheel';
-    return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return savedPreferences.getItem('inframind-benchmark-view') !== 'grid';
   });
-
-  useEffect(() => {
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => {
-      savedPreferences.setItem('inframind-benchmark-view', null);
-      setWheel(!preference.matches);
-    };
-    preference.addEventListener('change', update);
-    return () => preference.removeEventListener('change', update);
-  }, []);
 
   useEffect(() => {
     const root = section.current!;
@@ -493,23 +471,16 @@ export function ArchitecturePipeline() {
   const lengthsRef = useRef<number[]>([]);
   const [step, setStep] = useState(0);
   const [subStep, setSubStep] = useState(0);
-  const [motion, setMotion] = useState(() =>
-    !matchMedia('(prefers-reduced-motion: reduce)').matches ||
-    savedPreferences.getItem('inframind-benchmark-view') === 'wheel' ||
-    (['localhost', '127.0.0.1'].includes(location.hostname) &&
-      new URLSearchParams(location.search).get('preview') === 'wheel'));
+  const [motion, setMotion] = useState(() => {
+    if (['localhost', '127.0.0.1'].includes(location.hostname) &&
+        new URLSearchParams(location.search).get('preview') === 'wheel') return true;
+    return savedPreferences.getItem('inframind-workflow-motion') !== 'off';
+  });
   const dims = useFlowLayout(root);
   const active = Math.min(step, stages.length - 1);
   const finished = step === stages.length;
   const activeCopy = finished ? finalRow : stages[active];
   const finalGeom = buildBranchGeometry(dims.row, dims.branch, true);
-
-  useEffect(() => {
-    const media = matchMedia('(prefers-reduced-motion: reduce)');
-    const change = () => setMotion(!media.matches);
-    media.addEventListener('change', change);
-    return () => media.removeEventListener('change', change);
-  }, []);
 
   const syncVisuals = (value: number) => {
     const idx = Math.floor(value);
@@ -651,7 +622,9 @@ export function ArchitecturePipeline() {
             <button aria-label="Previous stage" disabled={!step} onClick={() => select(step - 1)}><ArrowLeft size={16}/></button>
             <button aria-label="Next stage" disabled={finished} onClick={() => select(step + 1)}><ArrowRight size={16}/></button>
             <button onClick={() => {
-              setMotion(!motion);
+              const next = !motion;
+              savedPreferences.setItem('inframind-workflow-motion', next ? 'on' : 'off');
+              setMotion(next);
               requestAnimationFrame(() => root.current?.scrollIntoView({ behavior: 'instant' }));
             }}>{motion ? 'Pause scroll animation' : 'Enable scroll animation'}</button>
           </div>
