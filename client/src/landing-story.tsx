@@ -100,7 +100,6 @@ function Model({
   useEffect(() => {
     const el = canvas.current!;
     const { draw } = (model.current = createModel(el));
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     let frame = 0;
     let lastTime = 0;
     let smoothSpacing = 98;
@@ -119,31 +118,23 @@ function Model({
       const targetSpacing =
         layer.current >= 0 ? 114 : 88 + 10 * Math.sin(Math.PI * Math.min(1, targetPhase % 1));
 
-      if (reduced.matches) {
-        smoothPhase = targetPhase;
-        smoothAngle = targetAngle;
-        smoothSpacing = targetSpacing;
-        smoothSelection = targetSelection;
-      } else {
-        // Frame-rate-independent exponential smoothing (identical buttery feel on 60Hz/120Hz/144Hz)
-        const kPhase = 1 - Math.exp(-6.8 * dt);
-        const kAngle = 1 - Math.exp(-9.0 * dt);
-        const kSpace = 1 - Math.exp(-7.2 * dt);
-        const kSel = 1 - Math.exp(-8.5 * dt);
+      // Frame-rate-independent exponential smoothing (identical buttery feel on 60Hz/120Hz/144Hz)
+      const kPhase = 1 - Math.exp(-6.8 * dt);
+      const kAngle = 1 - Math.exp(-9.0 * dt);
+      const kSpace = 1 - Math.exp(-7.2 * dt);
+      const kSel = 1 - Math.exp(-8.5 * dt);
 
-        smoothPhase += (targetPhase - smoothPhase) * kPhase;
-        smoothAngle += (targetAngle - smoothAngle) * kAngle;
-        smoothSpacing += (targetSpacing - smoothSpacing) * kSpace;
-        smoothSelection += (targetSelection - smoothSelection) * kSel;
+      smoothPhase += (targetPhase - smoothPhase) * kPhase;
+      smoothAngle += (targetAngle - smoothAngle) * kAngle;
+      smoothSpacing += (targetSpacing - smoothSpacing) * kSpace;
+      smoothSelection += (targetSelection - smoothSelection) * kSel;
 
-        if (Math.abs(targetPhase - smoothPhase) < 0.0008) smoothPhase = targetPhase;
-        if (Math.abs(targetAngle - smoothAngle) < 0.03) smoothAngle = targetAngle;
-        if (Math.abs(targetSpacing - smoothSpacing) < 0.1) smoothSpacing = targetSpacing;
-        if (Math.abs(targetSelection - smoothSelection) < 0.004) smoothSelection = targetSelection;
-      }
+      if (Math.abs(targetPhase - smoothPhase) < 0.0008) smoothPhase = targetPhase;
+      if (Math.abs(targetAngle - smoothAngle) < 0.03) smoothAngle = targetAngle;
+      if (Math.abs(targetSpacing - smoothSpacing) < 0.1) smoothSpacing = targetSpacing;
+      if (Math.abs(targetSelection - smoothSelection) < 0.004) smoothSelection = targetSelection;
 
-      const yaw =
-        45 + smoothAngle + (reduced.matches ? 0 : 7.5 * Math.sin(smoothPhase * 1.1));
+      const yaw = 45 + smoothAngle + 7.5 * Math.sin(smoothPhase * 1.1);
       draw(
         yaw,
         smoothSpacing,
@@ -321,7 +312,6 @@ export function HowItWorksScroll({
     const root = track.current!;
     const pin = root.firstElementChild as HTMLElement;
     const lines = root.querySelectorAll<HTMLElement>('.trace-step i');
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     let frame = 0;
     let lastTime = 0;
     let smoothRatio = 0.08;
@@ -354,27 +344,19 @@ export function HowItWorksScroll({
         setActive(nextIndex);
       }
 
-      phase.current = reduced.matches ? nextIndex + 0.5 : targetPosition;
+      phase.current = targetPosition;
       redraw.current();
 
-      if (reduced.matches) {
-        smoothRatio = targetRatio;
-      } else {
-        const k = 1 - Math.exp(-10 * dt);
-        smoothRatio += (targetRatio - smoothRatio) * k;
-        if (Math.abs(targetRatio - smoothRatio) < 0.0006) smoothRatio = targetRatio;
-      }
+      const k = 1 - Math.exp(-10 * dt);
+      smoothRatio += (targetRatio - smoothRatio) * k;
+      if (Math.abs(targetRatio - smoothRatio) < 0.0006) smoothRatio = targetRatio;
 
       const smoothPos = smoothRatio * chapters.length;
       if (scrollRailFill.current) {
         scrollRailFill.current.style.transform = `scaleY(${Math.max(0.06, smoothRatio)})`;
       }
       lines.forEach((line, i) => {
-        const fill = reduced.matches
-          ? i <= nextIndex
-            ? 1
-            : 0
-          : clamp(smoothPos - i);
+        const fill = clamp(smoothPos - i);
         line.style.transform = `scaleX(${fill})`;
       });
 
@@ -389,14 +371,6 @@ export function HowItWorksScroll({
       if (!frame) frame = requestAnimationFrame(paint);
     }
 
-    function reset() {
-      currentIndex = -1;
-      lines.forEach((line) => line.removeAttribute('style'));
-      scrollRailFill.current?.removeAttribute('style');
-      schedule();
-    }
-
-    reduced.addEventListener('change', reset);
     const resize = new ResizeObserver(schedule);
     resize.observe(root);
     resize.observe(pin);
@@ -404,7 +378,6 @@ export function HowItWorksScroll({
     paint(performance.now());
 
     return () => {
-      reduced.removeEventListener('change', reset);
       resize.disconnect();
       window.removeEventListener('scroll', schedule);
       cancelAnimationFrame(frame);
@@ -427,7 +400,7 @@ export function HowItWorksScroll({
         rect.top -
         parseFloat(getComputedStyle(pin).top) +
         (travel * (i + 0.5)) / chapters.length,
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      behavior: 'smooth',
     });
   }
 

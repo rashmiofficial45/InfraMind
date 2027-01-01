@@ -25,6 +25,10 @@ export function Entrance({ appearance, team }: { appearance: Appearance; team: R
   // An empty key is a successful response selecting team login. A failed configuration request
   // must not silently switch authentication modes.
   if (key === '') return team;
+  if (failed && ['127.0.0.1', 'localhost'].includes(location.hostname)) {
+    return <Home {...appearance} error="" localPreview
+      login={() => window.location.assign('https://inframind.rashmiranjanparija.in/dashboard')} />;
+  }
   // The provider replaces this temporary homepage. Do not accept a demo request it would discard.
   if (!key) return <Home {...appearance} login={() => {}} loading demoPending={!failed}
     error={failed ? 'Sign-in is unavailable. Refresh to retry.' : ''}/>;

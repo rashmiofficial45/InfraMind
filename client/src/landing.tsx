@@ -1,6 +1,6 @@
 import { drafts } from './storage';
 import { draftKey, ExploreDemo } from './explore-demo';
-import { ArchitecturePipeline, BenchmarkBento, useScrollReveal } from './landing-sections';
+import { ArchitecturePipeline, BenchmarkBento, releaseReport, useScrollReveal } from './landing-sections';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import {
@@ -42,6 +42,7 @@ type HomeProps = Appearance & {
   login: (question?: string) => void;
   error: string;
   loading?: boolean;
+  localPreview?: boolean;
   signedIn?: boolean;
   team?: boolean;
   demoPending?: boolean;
@@ -56,8 +57,8 @@ const questions = [
 ];
 
 const heroFacts = [
-  { label: '50-Q staging', value: '23 → 37 pass' },
-  { label: 'Table math', value: '0.13 s median' },
+  { label: 'PDF regression', value: '50 / 50 correct' },
+  { label: 'Holdout v2', value: '22 / 24 correct' },
   { label: 'Index updates', value: 'Zero-downtime swap' },
 ];
 
@@ -72,7 +73,7 @@ function Logo() {
   </a>;
 }
 
-export function Home({ dark, toggle, login, loading, error, signedIn, team, demoPending }: HomeProps) {
+export function Home({ dark, toggle, login, loading, error, localPreview, signedIn, team, demoPending }: HomeProps) {
   const [menu, setMenu] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [demoMode, setDemoMode] = useState<'preset' | 'runbook'>(() =>
@@ -105,7 +106,7 @@ export function Home({ dark, toggle, login, loading, error, signedIn, team, demo
 
   function start(question?: string) {
     if (loading) return;
-    if (question && !team) drafts.setItem(draftKey, question);
+    if (question && !team && !localPreview) drafts.setItem(draftKey, question);
     login(question);
   }
 
@@ -131,7 +132,7 @@ export function Home({ dark, toggle, login, loading, error, signedIn, team, demo
             {dark ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
           </button>
           <button className="im-entry" disabled={loading} onClick={() => start()}>
-            {signedIn ? 'Dashboard' : 'Sign in'}<ArrowUpRight size={15} aria-hidden="true" />
+            {localPreview ? 'Sign in on live site' : signedIn ? 'Dashboard' : 'Sign in'}<ArrowUpRight size={15} aria-hidden="true" />
           </button>
           <button className="im-menu" ref={trigger} aria-expanded={menu} aria-label="Menu" aria-controls="im-links"
             onClick={() => setMenu(!menu)}>
@@ -253,7 +254,7 @@ export function Home({ dark, toggle, login, loading, error, signedIn, team, demo
       <div className="im-footer-links">
         <a href="https://github.com/rashmiofficial45/InfraMind" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="https://www.rashmiranjanparija.in/case-studies/inframind" target="_blank" rel="noopener noreferrer">Case study</a>
-        <a href="https://www.rashmiranjanparija.in/case-studies/inframind/benchmark-evidence.json" target="_blank" rel="noopener noreferrer">Benchmarks JSON</a>
+        <a href={releaseReport} target="_blank" rel="noopener noreferrer">Benchmark report</a>
         <a href="/privacy">Privacy</a>
       </div>
       <button className="im-footer-cta" disabled={loading} onClick={() => start()}>
