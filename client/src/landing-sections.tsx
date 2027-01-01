@@ -609,7 +609,7 @@ export function ArchitecturePipeline() {
     <section ref={root} className="im-arch" data-motion={motion} id="workflow" aria-labelledby="im-workflow-title">
       <div className="im-flow-frame">
         <div className="im-section-head">
-          <span className="im-eyebrow">How it works</span>
+          <span className="im-eyebrow">Architecture</span>
           <h2 id="im-workflow-title">From raw PDF to verified quote.</h2>
           <div role="tabpanel" id="im-stage-panel" aria-labelledby={'im-tab-' + activeCopy.id}>
             <div key={activeCopy.id} className="im-flow-copy">

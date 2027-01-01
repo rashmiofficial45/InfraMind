@@ -2727,7 +2727,7 @@
   .trace-description span { padding-left: 24px; }
   .trace-demo-link { margin-top: 0; padding-block: 6px; font-size: 14px; }
 }
-@media (min-height: 680px) {
+@media (min-height: 600px) {
   #how-it-works { height: 360svh; }
   .im-story-sticky { position: sticky; top: var(--nav-height); padding-block: 12px; }
   .trace-stage { width: 100%; max-width: 90svh; justify-self: center; }
@@ -2761,7 +2761,7 @@
   transition: color 260ms ease, opacity 260ms ease;
 }
 @media (max-width: 900px) { .trace-stage { max-width: min(100%, 39svh); } }
-@media (max-height: 679px) {
+@media (max-height: 599px) {
   .im-story-sticky { min-height: 0; }
   .trace-step[aria-pressed=true] .trace-step-track i { transform: scaleX(1); }
 }
